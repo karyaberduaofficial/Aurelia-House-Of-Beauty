@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { CheckCircle2, Info, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Info, ShieldCheck, Sparkles } from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
 import type { StaffProfile } from '../../types/domain';
 import { StatusBadge } from '../../components/ui/StatusBadge';
+import { BeautyReveal } from '../../components/motion/BeautyMotion';
 
 export function StaffPage() {
   const { staff, services } = useBeautyFlow();
@@ -18,91 +19,145 @@ export function StaffPage() {
   };
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:py-10">
-      <div>
-        <p className="text-[11px] font-semibold tracking-[0.16em] text-[#B97883] uppercase">
-          TIM STAF &amp; KOMPETENSI
-        </p>
-        <h1 className="font-editorial mt-1 text-3xl font-semibold text-[#463735] sm:text-4xl">
-          Tim Profesional Kami
-        </h1>
+    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:py-12">
+      {/* Editorial Asymmetric Header & Assignment Policy */}
+      <div className="grid items-end gap-6 border-b border-[#E8DFD7] pb-7 lg:grid-cols-12">
+        <div className="lg:col-span-6">
+          <p className="text-[11px] font-semibold tracking-[0.2em] text-[#B97883] uppercase">
+            TIM STAF &amp; KOMPETENSI PROFESIONAL
+          </p>
+          <h1 className="font-editorial mt-1.5 text-3xl font-semibold text-[#463735] sm:text-5xl">
+            Tim Profesional Kami
+          </h1>
+        </div>
+        <div className="flex items-start gap-3 rounded-2xl border border-[#E9D9BD] bg-[#FBF5EA] p-4 text-xs leading-relaxed text-[#5C4530] lg:col-span-6">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#B97883]" />
+          <p>
+            <strong>Penugasan Staf Internal —</strong> Pelanggan tidak memilih staf saat booking. Salon menugaskan
+            staf perempuan kompeten berdasarkan keahlian, verifikasi pelatihan, dan jadwal harian. Nama staf tampil
+            pada akun Anda setelah penugasan dikonfirmasi.
+          </p>
+        </div>
       </div>
 
-      {/* Internal Staff Assignment Policy Banner */}
-      <div className="mt-4 flex items-start gap-3 rounded-2xl border border-[#E9D9BD] bg-[#FBF5EA] p-4 text-xs leading-relaxed text-[#5C4530]">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#B97883]" />
-        <p>
-          <strong>Penugasan Staf Internal —</strong> Pelanggan tidak memilih staf saat melakukan booking. Salon
-          menugaskan staf perempuan profesional yang kompeten berdasarkan keahlian, verifikasi pelatihan, jadwal, dan
-          beban kerja harian. Nama staf yang bertugas akan ditampilkan pada akun Anda setelah penugasan dikonfirmasi.
-        </p>
-      </div>
-
-      {/* Main Split: 3x2 Staff Cards (Natural 4:3 Unstretched Portraits) + Credential Detail Drawer */}
-      <div className="mt-7 grid items-start gap-7 lg:grid-cols-12">
-        <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3 lg:col-span-8">
-          {staff.map((st) => {
-            const isSelected = selected.id === st.id;
-            const mainCert = st.certifications[0];
-            return (
+      {/* Editorial Staggered Portrait Lookbook + Sticky Credential Drawer */}
+      <div className="mt-9 grid items-start gap-8 lg:grid-cols-12">
+        <div className="space-y-6 lg:col-span-8">
+          {/* Featured Lead Stylist Spotlight (Asymmetric Horizontal Feature) */}
+          {staff[0] && (
+            <BeautyReveal variant="mask">
               <article
-                key={st.id}
-                onClick={() => setSelected(st)}
-                className={`cursor-pointer overflow-hidden rounded-2xl border bg-white transition-all ${
-                  isSelected
+                onClick={() => setSelected(staff[0])}
+                className={`editorial-hover-lift group grid cursor-pointer items-center gap-6 overflow-hidden rounded-[28px] border bg-white p-4 sm:grid-cols-12 ${
+                  selected.id === staff[0].id
                     ? 'border-[#B97883] ring-2 ring-[#E8C9CE]'
-                    : 'border-[#E8DFD7] hover:border-[#D8CAC0] hover:shadow-xs'
+                    : 'border-[#E8DFD7]'
                 }`}
               >
-                <div className="aspect-[4/3] overflow-hidden bg-[#EFE6DC]">
-                  <img
-                    src={st.image}
-                    alt={`${st.publicName} — ${st.roleTitle}`}
-                    loading="lazy"
-                    className="h-full w-full object-cover object-top"
-                  />
+                <div className="sm:col-span-5">
+                  <div className="arch-frame aspect-[4/3.6] overflow-hidden bg-[#EFE6DC]">
+                    <img
+                      src={staff[0].image}
+                      alt={`${staff[0].publicName} — ${staff[0].roleTitle}`}
+                      className="h-full w-full object-cover object-top transition-transform duration-700 group-hover:scale-105"
+                    />
+                  </div>
                 </div>
-                <div className="p-4">
-                  <h2 className="text-base font-bold text-[#463735]">{st.publicName}</h2>
-                  <p className="text-xs font-medium text-[#7C6B68]">{st.roleTitle}</p>
-
-                  <div className="mt-2.5 flex flex-wrap gap-1">
-                    {st.skills.slice(0, 3).map((sk) => (
+                <div className="sm:col-span-7 sm:pr-2">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#F7ECEE] px-3 py-1 text-[10px] font-bold tracking-wider text-[#9A5562] uppercase">
+                    <Sparkles className="h-3 w-3" /> Lead Specialist
+                  </span>
+                  <h2 className="font-editorial mt-2 text-3xl font-semibold text-[#463735]">
+                    {staff[0].publicName}
+                  </h2>
+                  <p className="text-xs font-semibold text-[#B97883]">{staff[0].roleTitle}</p>
+                  <p className="mt-2.5 text-xs leading-relaxed text-[#6B5A57]">{staff[0].bio}</p>
+                  <div className="mt-3.5 flex flex-wrap gap-1.5">
+                    {staff[0].skills.map((sk) => (
                       <span
                         key={sk}
-                        className="rounded-md border border-[#EFE6DC] bg-[#FAF7F4] px-2 py-0.5 text-[10.5px] text-[#6B5A57]"
+                        className="rounded-full border border-[#EFE6DC] bg-[#FAF7F4] px-2.5 py-0.5 text-[10.5px] text-[#6B5A57]"
                       >
                         {sk}
                       </span>
                     ))}
                   </div>
-
-                  {mainCert && (
-                    <div className="mt-3 border-t border-[#F0E9E2] pt-2.5">
-                      <StatusBadge tone={certTone(mainCert.status)}>
-                        {certLabel(mainCert.isInternalTraining, mainCert.status)}
-                      </StatusBadge>
-                    </div>
-                  )}
                 </div>
               </article>
-            );
-          })}
+            </BeautyReveal>
+          )}
+
+          {/* Staggered Asymmetric Portrait Mosaic for Remaining 5 Specialists */}
+          <div className="grid gap-5 sm:grid-cols-2">
+            {staff.slice(1).map((st, idx) => {
+              const isSelected = selected.id === st.id;
+              const mainCert = st.certifications[0];
+              return (
+                <BeautyReveal
+                  key={st.id}
+                  variant="zoom"
+                  delayMs={idx * 90}
+                  className={idx % 2 === 1 ? 'sm:mt-6' : ''}
+                >
+                  <article
+                    onClick={() => setSelected(st)}
+                    className={`editorial-hover-lift group cursor-pointer overflow-hidden rounded-[24px] border bg-white ${
+                      isSelected
+                        ? 'border-[#B97883] ring-2 ring-[#E8C9CE]'
+                        : 'border-[#EFE6DC] hover:border-[#D8CAC0]'
+                    }`}
+                  >
+                    <div className="aspect-[4/3] overflow-hidden bg-[#EFE6DC]">
+                      <img
+                        src={st.image}
+                        alt={`${st.publicName} — ${st.roleTitle}`}
+                        loading="lazy"
+                        className="h-full w-full object-cover object-top transition-transform duration-700 group-hover:scale-105"
+                      />
+                    </div>
+                    <div className="p-4">
+                      <h2 className="font-editorial text-2xl font-semibold text-[#463735]">{st.publicName}</h2>
+                      <p className="text-xs font-medium text-[#7C6B68]">{st.roleTitle}</p>
+
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        {st.skills.slice(0, 3).map((sk) => (
+                          <span
+                            key={sk}
+                            className="rounded-full border border-[#EFE6DC] bg-[#FAF7F4] px-2.5 py-0.5 text-[10.5px] text-[#6B5A57]"
+                          >
+                            {sk}
+                          </span>
+                        ))}
+                      </div>
+
+                      {mainCert && (
+                        <div className="mt-3 border-t border-[#F0E9E2] pt-2.5">
+                          <StatusBadge tone={certTone(mainCert.status)}>
+                            {certLabel(mainCert.isInternalTraining, mainCert.status)}
+                          </StatusBadge>
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                </BeautyReveal>
+              );
+            })}
+          </div>
         </div>
 
-        {/* Right Detail Drawer */}
+        {/* Sticky Right Credential Drawer */}
         <aside
           aria-label="Detail Kredensial Staf"
-          className="sticky top-24 rounded-2xl border border-[#E8DFD7] bg-white p-5 shadow-xs lg:col-span-4"
+          className="sticky top-24 rounded-[28px] border border-[#E8DFD7] bg-white p-6 shadow-sm lg:col-span-4"
         >
-          <p className="text-[11px] font-semibold tracking-wider text-[#B97883] uppercase">
+          <p className="text-[11px] font-semibold tracking-[0.16em] text-[#B97883] uppercase">
             DETAIL KREDENSIAL PUBLIK
           </p>
-          <div className="mt-3 flex items-center gap-3.5">
+          <div className="mt-4 flex items-center gap-3.5">
             <img
               src={selected.image}
               alt={selected.publicName}
-              className="h-14 w-18 rounded-xl border border-[#E8DFD7] object-cover object-top"
+              className="h-16 w-20 rounded-2xl border border-[#E8DFD7] object-cover object-top"
             />
             <div>
               <h2 className="font-editorial text-2xl font-semibold text-[#463735]">{selected.publicName}</h2>
@@ -110,7 +165,7 @@ export function StaffPage() {
             </div>
           </div>
 
-          <p className="mt-3.5 text-xs leading-relaxed text-[#6B5A57]">{selected.bio}</p>
+          <p className="mt-4 text-xs leading-relaxed text-[#6B5A57]">{selected.bio}</p>
 
           <div className="mt-4 border-t border-[#F0E9E2] pt-4">
             <h3 className="text-xs font-semibold text-[#463735]">Layanan yang Ditangani</h3>
@@ -133,7 +188,7 @@ export function StaffPage() {
               {selected.certifications
                 .filter((c) => c.publicVisible)
                 .map((cert) => (
-                  <div key={cert.id} className="rounded-xl border border-[#EFE6DC] bg-[#FAF7F4] p-3 text-xs">
+                  <div key={cert.id} className="rounded-2xl border border-[#EFE6DC] bg-[#FAF7F4] p-3 text-xs">
                     <p className="font-semibold text-[#463735]">{cert.title}</p>
                     <p className="mt-0.5 text-[11px] text-[#7C6B68]">{cert.issuer}</p>
                     <div className="mt-2">
@@ -143,24 +198,6 @@ export function StaffPage() {
                     </div>
                   </div>
                 ))}
-            </div>
-          </div>
-
-          <div className="mt-4 border-t border-[#F0E9E2] pt-4">
-            <h3 className="text-xs font-semibold text-[#463735]">Legenda Status Verifikasi</h3>
-            <div className="mt-2 flex flex-col gap-1.5">
-              <div>
-                <StatusBadge tone="green">Terverifikasi Admin</StatusBadge>
-                <span className="ml-2 text-[11px] text-[#7C6B68]">Dokumen asli &amp; masa berlaku diperiksa</span>
-              </div>
-              <div>
-                <StatusBadge tone="neutral">Pelatihan Internal / Menunggu Verifikasi</StatusBadge>
-                <span className="ml-2 text-[11px] text-[#7C6B68]">Bukan sertifikasi profesi resmi</span>
-              </div>
-              <div>
-                <StatusBadge tone="amber">Kedaluwarsa</StatusBadge>
-                <span className="ml-2 text-[11px] text-[#7C6B68]">Memerlukan pembaruan dokumen</span>
-              </div>
             </div>
           </div>
 

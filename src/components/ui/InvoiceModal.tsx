@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { Download, Mail, Printer, QrCode, Share2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Download, Mail, Printer, QrCode, Share2, ShieldCheck } from 'lucide-react';
 import type { BookingRecord, InvoiceRecord } from '../../types/domain';
 import { formatIdr, buildWhatsAppUrl } from '../../utils/format';
 import { downloadBookingPassPdf, downloadOfficialInvoicePdf } from '../../utils/pdfReport';
+import { buildBookingQrPayload } from '../../utils/qrBooking';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
+import { useAuth } from '../../store/AuthContext';
 import { ModalDialog } from './ModalDialog';
 import { StatusBadge } from './StatusBadge';
 
@@ -15,15 +17,27 @@ interface InvoiceModalProps {
 }
 
 export function InvoiceModal({ open, onClose, booking, invoice }: InvoiceModalProps) {
-  const { settings, sendInvoiceByEmail, notify } = useBeautyFlow();
+  const { settings, sendInvoiceByEmail, verifyBookingPayment, notify } = useBeautyFlow();
+  const { user } = useAuth();
   const [emailInput, setEmailInput] = useState(invoice?.customerEmail ?? '');
   const [sendingEmail, setSendingEmail] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [emailFeedback, setEmailFeedback] = useState<string | null>(null);
 
   if (!booking || !invoice) return null;
 
   const serviceSummary = invoice.items.map((i) => i.name).join(' + ');
-  const checkinUrl = `${typeof window !== 'undefined' ? window.location.origin : 'https://aurelia-house-of-beauty.vercel.app'}/checkin/${booking.bookingCode}`;
+  const checkinUrl = buildBookingQrPayload(booking);
+  const canVerifyPayment = user?.role === 'admin' || user?.role === 'owner';
+
+  const statusLabelMap: Record<string, string> = {
+    verified: 'PEMBAYARAN TERVERIFIKASI',
+    pending_payment: 'MENUNGGU PEMBAYARAN',
+    processing: 'PEMBAYARAN DIPROSES',
+    unverified: 'BELUM TERVERIFIKASI',
+    failed: 'PEMBAYARAN GAGAL',
+    cancelled: 'PEMBAYARAN DIBATALKAN',
+  };
 
   const waShareUrl = buildWhatsAppUrl(
     booking.customerPhone || settings.whatsappAdminNumber,
@@ -169,27 +183,77 @@ export function InvoiceModal({ open, onClose, booking, invoice }: InvoiceModalPr
           </table>
         </div>
 
-        {/* Totals Breakdown */}
-        <div className="space-y-1.5 rounded-xl border border-[#EFE6DC] bg-[#FAF7F4] p-3.5">
-          <div className="flex justify-between text-[#6B5A57]">
-            <span>Subtotal</span>
-            <span className="tabular-nums">{formatIdr(invoice.subtotal)}</span>
+        {/* Totals Breakdown + Backend-Validated Payment Verification Stamp */}
+        <div className="grid gap-3 sm:grid-cols-12">
+          <div className="sm:col-span-5">
+            {invoice.paymentVerified ? (
+              <div className="flex h-full flex-col justify-between rounded-xl border-2 border-[#2F7D57] bg-[#ECF6F0] p-3.5 text-[#226644]">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="h-5 w-5 shrink-0 text-[#2F7D57]" />
+                    <div>
+                      <p className="text-[11px] font-extrabold tracking-wide uppercase">PEMBAYARAN TERVERIFIKASI</p>
+                      <p className="text-[10px] font-bold tracking-widest opacity-80">PAYMENT VERIFIED</p>
+                    </div>
+                  </div>
+                  <div className="mt-2.5 space-y-0.5 border-t border-[#BFE4CE] pt-2 text-[10.5px]">
+                    <p>Ref: <strong className="font-mono">{invoice.paymentReferenceNo ?? invoice.invoiceNo}</strong></p>
+                    <p>Waktu: {invoice.paymentVerifiedAt}</p>
+                    <p>Oleh: {invoice.paymentVerifiedBy}</p>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="flex h-full flex-col justify-between rounded-xl border border-[#F1D9B3] bg-[#FDF5E8] p-3.5 text-[#7A5422]">
+                <div>
+                  <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    {statusLabelMap[invoice.paymentVerificationStatus] ?? 'BELUM TERVERIFIKASI'}
+                  </p>
+                  <p className="mt-1.5 text-[10.5px] leading-relaxed">
+                    Stempel <strong>PAYMENT VERIFIED</strong> hanya muncul setelah pembayaran lunas diverifikasi oleh payment gateway atau Admin berwenang.
+                  </p>
+                </div>
+                {canVerifyPayment && booking.status !== 'Cancelled' && (
+                  <button
+                    type="button"
+                    disabled={verifying}
+                    onClick={async () => {
+                      setVerifying(true);
+                      await verifyBookingPayment(booking.id, booking.paymentMethod);
+                      setVerifying(false);
+                    }}
+                    className="mt-3 inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#2F7D57] px-3 text-[11px] font-semibold text-white hover:bg-[#266747] disabled:opacity-60"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    {verifying ? 'Memverifikasi...' : 'Verifikasi Pembayaran Lunas'}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
-          <div className="flex justify-between text-[#2F7D57]">
-            <span>Diskon</span>
-            <span className="tabular-nums">-{formatIdr(invoice.discountAmount)}</span>
-          </div>
-          <div className="flex justify-between text-[#2F7D57]">
-            <span>Point Digunakan ({invoice.pointsUsed} pt)</span>
-            <span className="tabular-nums">-{formatIdr(invoice.pointsValueIdr)}</span>
-          </div>
-          <div className="flex justify-between border-t border-[#E8DFD7] pt-2 text-sm font-bold">
-            <span>Total Pembayaran</span>
-            <span className="tabular-nums">{formatIdr(invoice.totalAmount)}</span>
-          </div>
-          <div className="flex justify-between text-[#6B5A57]">
-            <span>Terbayar / Deposit</span>
-            <span className="tabular-nums font-semibold text-[#2F7D57]">{formatIdr(invoice.depositPaid)}</span>
+
+          <div className="space-y-1.5 rounded-xl border border-[#EFE6DC] bg-[#FAF7F4] p-3.5 sm:col-span-7">
+            <div className="flex justify-between text-[#6B5A57]">
+              <span>Subtotal</span>
+              <span className="tabular-nums">{formatIdr(invoice.subtotal)}</span>
+            </div>
+            <div className="flex justify-between text-[#2F7D57]">
+              <span>Diskon</span>
+              <span className="tabular-nums">-{formatIdr(invoice.discountAmount)}</span>
+            </div>
+            <div className="flex justify-between text-[#2F7D57]">
+              <span>Point Digunakan ({invoice.pointsUsed} pt)</span>
+              <span className="tabular-nums">-{formatIdr(invoice.pointsValueIdr)}</span>
+            </div>
+            <div className="flex justify-between border-t border-[#E8DFD7] pt-2 text-sm font-bold">
+              <span>Total Pembayaran</span>
+              <span className="tabular-nums">{formatIdr(invoice.totalAmount)}</span>
+            </div>
+            <div className="flex justify-between text-[#6B5A57]">
+              <span>Terbayar / Deposit</span>
+              <span className="tabular-nums font-semibold text-[#2F7D57]">{formatIdr(invoice.depositPaid)}</span>
+            </div>
           </div>
         </div>
 

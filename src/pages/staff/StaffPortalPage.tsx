@@ -16,6 +16,7 @@ import { useAuth } from '../../store/AuthContext';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
 import { buildGoogleCalendarTemplateUrl, downloadBookingIcs } from '../../utils/googleCalendarLink';
 import { bookingStatusTone, StatusBadge } from '../../components/ui/StatusBadge';
+import { DemoModeBanner } from '../../components/auth/DemoModeBanner';
 
 export function StaffPortalPage() {
   const { user, logout } = useAuth();
@@ -59,6 +60,7 @@ export function StaffPortalPage() {
 
   return (
     <div className="font-operational flex min-h-dvh flex-col bg-[#FAF7F4] text-[#463735]">
+      <DemoModeBanner />
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E8DFD7] bg-white px-6 py-4">
         <div className="flex items-center gap-3">
           <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#E8C9CE] bg-[#F7ECEE] text-[#B97883]">

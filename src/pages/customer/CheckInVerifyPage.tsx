@@ -1,25 +1,29 @@
-import { Link, useParams } from 'react-router-dom';
-import { Calendar, CalendarPlus, CheckCircle2, Clock, Download, MapPin, ShieldCheck, User } from 'lucide-react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Calendar, CalendarPlus, CheckCircle2, Clock, Download, MapPin, RotateCcw, ShieldCheck, User } from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
 import { useAuth } from '../../store/AuthContext';
 import { formatIdr } from '../../utils/format';
 import { buildGoogleCalendarTemplateUrl } from '../../utils/googleCalendarLink';
 import { downloadBookingPassPdf } from '../../utils/pdfReport';
+import { buildBookingQrPayload } from '../../utils/qrBooking';
 import { bookingStatusTone, StatusBadge } from '../../components/ui/StatusBadge';
 import { QrCodeSvg } from '../../components/ui/QrCodeSvg';
 
 export function CheckInVerifyPage() {
   const { bookingCode } = useParams<{ bookingCode: string }>();
-  const { settings, bookings, services, updateBookingStatus } = useBeautyFlow();
+  const [searchParams] = useSearchParams();
+  const qrTokenParam = searchParams.get('t') ?? undefined;
+  const { settings, bookings, services, confirmBookingCheckIn, revertBookingCheckIn } = useBeautyFlow();
   const { user } = useAuth();
 
   const normalized = (bookingCode ?? '').trim().toUpperCase();
   const booking = bookings.find((b) => b.bookingCode.toUpperCase() === normalized);
 
-  const canCheckIn = user?.role === 'admin' || user?.role === 'owner' || user?.role === 'staff';
+  const canCheckIn = user?.role === 'admin' || user?.role === 'owner';
   const serviceNames = booking
     ? booking.serviceIds.map((id) => services.find((s) => s.id === id)?.name ?? id).join(' + ')
     : '';
+  const qrPayloadUrl = booking ? buildBookingQrPayload(booking) : '';
 
   return (
     <div className="mx-auto max-w-xl px-4 py-12 sm:px-6">
@@ -62,11 +66,36 @@ export function CheckInVerifyPage() {
                 </p>
               </div>
               <QrCodeSvg
-                value={`${typeof window !== 'undefined' ? window.location.origin : 'https://aurelia-house-of-beauty.vercel.app'}/checkin/${booking.bookingCode}`}
+                value={qrPayloadUrl}
                 size={128}
                 label={`QR Code Verifikasi ${booking.bookingCode}`}
               />
             </div>
+
+            {booking.status === 'Checked-in' && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="animate-success-pop rounded-2xl border border-[#BFE4CE] bg-gradient-to-br from-[#ECF6F0] via-white to-[#F7ECEE] p-5 text-center"
+              >
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#2F7D57] text-white">
+                  <CheckCircle2 className="h-6 w-6" />
+                </div>
+                <p className="mt-2.5 text-sm font-bold text-[#2B6F4E]">✓ Check-in Berhasil!</p>
+                <p className="font-editorial mt-1 text-2xl font-semibold text-[#463735]">
+                  Selamat Datang di Aurelia House of Beauty.
+                </p>
+                <p className="mt-1 inline-block rounded-full bg-[#F7ECEE] px-4 py-1 text-xs font-semibold italic text-[#9A5562]">
+                  “Selamat datang, enjoy ur day.”
+                </p>
+                {booking.checkedInAt && (
+                  <p className="mt-2 text-[11px] text-[#7C6B68]">
+                    Check-in dicatat pada {booking.checkedInAt}
+                    {booking.checkedInBy ? ` oleh ${booking.checkedInBy}` : ''}
+                  </p>
+                )}
+              </div>
+            )}
 
             <div className="grid gap-3 text-xs sm:grid-cols-2">
               <div className="flex items-start gap-2.5 rounded-xl border border-[#EFE6DC] p-3">
@@ -115,16 +144,20 @@ export function CheckInVerifyPage() {
                 {booking.status === 'Confirmed' && (
                   <button
                     type="button"
-                    onClick={() => updateBookingStatus(booking.id, 'Checked-in', 'Check-in via pindai QR Code')}
-                    className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#B97883] text-xs font-semibold text-white hover:bg-[#A46570]"
+                    onClick={() => void confirmBookingCheckIn(booking.bookingCode, qrTokenParam)}
+                    className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#2F7D57] text-xs font-semibold text-white hover:bg-[#266747]"
                   >
                     <CheckCircle2 className="h-4 w-4" /> Konfirmasi Kedatangan (Check-in Sekarang)
                   </button>
                 )}
                 {booking.status === 'Checked-in' && (
-                  <p className="flex items-center justify-center gap-2 rounded-xl bg-[#ECF6F0] py-3 text-xs font-semibold text-[#2B6F4E]">
-                    <CheckCircle2 className="h-4 w-4" /> Pelanggan sudah tercatat Checked-in
-                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void revertBookingCheckIn(booking.bookingCode, 'Pembatalan check-in melalui halaman verifikasi')}
+                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#F0CFD4] bg-white text-xs font-semibold text-[#A83A4A] hover:bg-[#FBEFEF]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" /> Batalkan Check-in (Tercatat Audit Log)
+                  </button>
                 )}
               </div>
             ) : (
@@ -148,7 +181,7 @@ export function CheckInVerifyPage() {
                     serviceNames,
                     settings.brandName,
                     settings.address,
-                    `${typeof window !== 'undefined' ? window.location.origin : 'https://aurelia-house-of-beauty.vercel.app'}/checkin/${booking.bookingCode}`
+                    qrPayloadUrl
                   )
                 }
                 className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#B97883] px-4 text-xs font-semibold text-white hover:bg-[#A46570]"

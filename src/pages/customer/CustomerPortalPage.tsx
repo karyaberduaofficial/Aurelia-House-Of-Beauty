@@ -24,6 +24,7 @@ import type { LoyaltyRewardItem } from '../../types/domain';
 import { formatIdr } from '../../utils/format';
 import { buildGoogleCalendarTemplateUrl, downloadBookingIcs } from '../../utils/googleCalendarLink';
 import { downloadBookingPassPdf } from '../../utils/pdfReport';
+import { buildBookingQrPayload } from '../../utils/qrBooking';
 import { QrCodeSvg } from '../../components/ui/QrCodeSvg';
 import { bookingStatusTone, StatusBadge } from '../../components/ui/StatusBadge';
 import { ModalDialog } from '../../components/ui/ModalDialog';
@@ -108,9 +109,7 @@ export function CustomerPortalPage() {
     ? staff.find((s) => s.id === activeBooking.assignedStaffId)
     : undefined;
 
-  const checkinQrUrl = activeBooking
-    ? `${typeof window !== 'undefined' ? window.location.origin : 'https://aurelia-house-of-beauty.vercel.app'}/checkin/${activeBooking.bookingCode}`
-    : '';
+  const checkinQrUrl = activeBooking ? buildBookingQrPayload(activeBooking) : '';
 
   const selectedInvoiceBooking = invoiceBookingId
     ? bookings.find((b) => b.id === invoiceBookingId) ?? null
@@ -174,6 +173,35 @@ export function CustomerPortalPage() {
 
           {activeBooking ? (
             <div className="mt-4 flex flex-col items-center rounded-2xl border border-[#EFE6DC] bg-[#FAF7F4] p-5 text-center">
+              {/* Automatic Real-Time Check-in Success Welcome Celebration (Zero Manual Refresh!) */}
+              {activeBooking.status === 'Checked-in' && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="animate-success-pop mb-4 w-full rounded-2xl border border-[#BFE4CE] bg-gradient-to-br from-[#ECF6F0] via-white to-[#F7ECEE] p-4 text-center shadow-xs"
+                >
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#2F7D57] text-white shadow-sm">
+                    <CheckCircle2 className="h-6 w-6" />
+                  </div>
+                  <p className="mt-2.5 text-sm font-bold text-[#2B6F4E]">✓ Check-in Berhasil!</p>
+                  <p className="font-editorial mt-1 text-xl font-semibold text-[#463735]">
+                    Selamat Datang di Aurelia House of Beauty.
+                  </p>
+                  <p className="mt-1 inline-block rounded-full bg-[#F7ECEE] px-3.5 py-1 text-xs font-semibold italic text-[#9A5562]">
+                    “Selamat datang, enjoy ur day.”
+                  </p>
+                  <p className="mt-2.5 text-[11px] text-[#6B5A57]">
+                    Treatment Anda: <strong>{getServiceNames(activeBooking.serviceIds)}</strong> ({activeBooking.totalDurationMinutes} mnt) · {activeBooking.roomName}
+                  </p>
+                  {activeBooking.checkedInAt && (
+                    <p className="mt-0.5 text-[10.5px] text-[#7C6B68]">
+                      Tercatat pada {activeBooking.checkedInAt}
+                      {activeBooking.checkedInBy ? ` · Diverifikasi oleh ${activeBooking.checkedInBy}` : ''}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <QrCodeSvg
                 value={checkinQrUrl}
                 size={168}
@@ -183,10 +211,12 @@ export function CustomerPortalPage() {
                 {activeBooking.bookingCode}
               </p>
               <p className="mt-0.5 text-[11px] text-[#7C6B68]">
-                QR Code valid (tanpa ekspos data sensitif) — pindai saat tiba di resepsionis
+                {activeBooking.status === 'Checked-in'
+                  ? 'Status Check-in: Sudah Check-in (QR sekali pakai telah digunakan)'
+                  : 'QR Code unik aktif — tunjukkan ke Admin saat tiba di resepsionis'}
               </p>
               <Link
-                to={`/checkin/${activeBooking.bookingCode}`}
+                to={`/checkin/${activeBooking.bookingCode}${activeBooking.qrToken ? `?t=${encodeURIComponent(activeBooking.qrToken)}` : ''}`}
                 className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[#B97883] hover:underline"
               >
                 Buka Halaman Verifikasi QR <ExternalLink className="h-3 w-3" />

@@ -3,6 +3,7 @@ import {
   INITIAL_APPROVALS,
   INITIAL_AUDIT_LOGS,
   INITIAL_BOOKINGS,
+  INITIAL_DEMO_BOOKINGS,
   INITIAL_EXPENSES,
   INITIAL_GOLIVE_CHECKS,
   INITIAL_INVENTORY,
@@ -60,6 +61,7 @@ import type {
   VoucherItem,
 } from '../types/domain';
 import { formatIdr, formatTimeNowWib, hasTimeOverlap } from '../utils/format';
+import { generateOpaqueQrToken, parseBookingQrPayload, verifyQrTokenMatches } from '../utils/qrBooking';
 import { createIdempotencyKey, hasPermission, sanitizePlainText } from '../utils/security';
 import { useAuth } from './AuthContext';
 
@@ -97,6 +99,10 @@ interface BeautyFlowContextValue {
   checkSlotAvailability: (date: string, startTime: string, durationWithBuffer: number, roomName: string) => boolean;
   createBooking: (input: CreateBookingInput) => { ok: boolean; booking?: BookingRecord; error?: string };
   updateBookingStatus: (bookingId: string, newStatus: BookingStatus, reason?: string) => void;
+  verifyBookingQr: (rawPayload: string) => Promise<{ ok: boolean; booking?: BookingRecord; token?: string; error?: string }>;
+  confirmBookingCheckIn: (bookingCode: string, qrToken?: string) => Promise<{ ok: boolean; booking?: BookingRecord; error?: string }>;
+  revertBookingCheckIn: (bookingCode: string, reason: string) => Promise<{ ok: boolean; error?: string }>;
+  verifyBookingPayment: (bookingId: string, paymentMethod: string, referenceNo?: string) => Promise<{ ok: boolean; error?: string }>;
   assignStaffToBooking: (bookingId: string, staffId: string) => { ok: boolean; warning?: string; error?: string };
   updateTreatmentAndConsent: (
     bookingId: string,
@@ -172,7 +178,8 @@ interface BeautyFlowContextValue {
 
 const GOLIVE_STORAGE_KEY = 'aurelia_golive_checks_v2';
 const QA_STORAGE_KEY = 'aurelia_qa_threads_v2';
-const BOOKINGS_STORAGE_KEY = 'aurelia_bookings_v2';
+const BOOKINGS_STORAGE_KEY = 'aurelia_bookings_v3';
+const DEMO_BOOKINGS_STORAGE_KEY = 'aurelia_demo_bookings_v3';
 const MEMBERSHIP_CFG_KEY = 'aurelia_membership_cfg_v3';
 const REWARDS_KEY = 'aurelia_rewards_v3';
 const LOYALTY_ACCT_KEY = 'aurelia_loyalty_acct_v3';
@@ -311,6 +318,8 @@ function buildInstantStaffReply(
 export function BeautyFlowProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const role: UserRole = user?.role ?? 'customer';
+  const isDemoMode = Boolean(user?.isDemo);
+  const activeBookingsKey = isDemoMode ? DEMO_BOOKINGS_STORAGE_KEY : BOOKINGS_STORAGE_KEY;
 
   const [isOffline, setIsOffline] = useState<boolean>(
     typeof navigator !== 'undefined' ? !navigator.onLine : false
@@ -320,7 +329,7 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
   const [staff, setStaff] = useState<StaffProfile[]>(INITIAL_STAFF);
   const [rooms] = useState<RoomFacility[]>(INITIAL_ROOMS);
   const [bookings, setBookings] = useState<BookingRecord[]>(() =>
-    loadPersisted(BOOKINGS_STORAGE_KEY, INITIAL_BOOKINGS)
+    loadPersisted(isDemoMode ? DEMO_BOOKINGS_STORAGE_KEY : BOOKINGS_STORAGE_KEY, isDemoMode ? INITIAL_DEMO_BOOKINGS : INITIAL_BOOKINGS)
   );
   const [qaList, setQaList] = useState<QaConversation[]>(() =>
     loadPersisted(QA_STORAGE_KEY, INITIAL_QA)
@@ -380,7 +389,15 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const chatChannelRef = useRef<BroadcastChannel | null>(null);
+  const bookingChannelRef = useRef<BroadcastChannel | null>(null);
   const activeCustomerThreadId = 'qa-main-customer';
+
+  // Switch cleanly between isolated Demo sandbox dataset and operational dataset whenever isDemoMode changes
+  useEffect(() => {
+    const key = isDemoMode ? DEMO_BOOKINGS_STORAGE_KEY : BOOKINGS_STORAGE_KEY;
+    const fallback = isDemoMode ? INITIAL_DEMO_BOOKINGS : INITIAL_BOOKINGS;
+    setBookings(loadPersisted(key, fallback));
+  }, [isDemoMode]);
 
   useEffect(() => {
     const onOnline = () => setIsOffline(false);
@@ -404,11 +421,11 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
 
   useEffect(() => {
     try {
-      localStorage.setItem(BOOKINGS_STORAGE_KEY, JSON.stringify(bookings));
+      localStorage.setItem(activeBookingsKey, JSON.stringify(bookings));
     } catch {
       // ignore quota errors
     }
-  }, [bookings]);
+  }, [bookings, activeBookingsKey]);
 
   useEffect(() => {
     try {
@@ -447,6 +464,121 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       void refreshGoogleStatus();
     }
   }, [role]);
+
+  // Cross-tab & Real-Time SSE Booking Check-in + Payment Verification Sync
+  useEffect(() => {
+    const channelName = isDemoMode ? 'aurelia-booking-sync-demo' : 'aurelia-booking-sync-prod';
+    if (typeof BroadcastChannel !== 'undefined') {
+      const bch = new BroadcastChannel(channelName);
+      bookingChannelRef.current = bch;
+      bch.onmessage = (ev) => {
+        if (ev.data?.type === 'BOOKINGS_SYNC' && Array.isArray(ev.data.payload)) {
+          setBookings(ev.data.payload);
+        }
+      };
+    }
+
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === activeBookingsKey && ev.newValue) {
+        try {
+          const parsed = JSON.parse(ev.newValue) as BookingRecord[];
+          if (Array.isArray(parsed)) setBookings(parsed);
+        } catch {
+          // ignore
+        }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+
+    // Optional live SSE subscription when Express/Fastify backend is running
+    let es: EventSource | null = null;
+    if (typeof EventSource !== 'undefined') {
+      try {
+        es = new EventSource('/api/v1/bookings/events');
+        es.addEventListener('checkin_confirmed', (ev) => {
+          try {
+            const payload = JSON.parse((ev as MessageEvent).data) as {
+              bookingCode: string;
+              checkedInAt?: string;
+              checkedInBy?: string;
+            };
+            setBookings((prev) =>
+              prev.map((b) =>
+                b.bookingCode.toUpperCase() === payload.bookingCode.toUpperCase()
+                  ? {
+                      ...b,
+                      status: 'Checked-in',
+                      checkedInAt: payload.checkedInAt ?? formatTimeNowWib(),
+                      checkedInBy: payload.checkedInBy ?? 'Admin',
+                    }
+                  : b
+              )
+            );
+          } catch {
+            // ignore
+          }
+        });
+        es.addEventListener('checkin_reverted', (ev) => {
+          try {
+            const payload = JSON.parse((ev as MessageEvent).data) as { bookingCode: string };
+            setBookings((prev) =>
+              prev.map((b) =>
+                b.bookingCode.toUpperCase() === payload.bookingCode.toUpperCase()
+                  ? { ...b, status: 'Confirmed', checkedInAt: undefined, checkedInBy: undefined }
+                  : b
+              )
+            );
+          } catch {
+            // ignore
+          }
+        });
+        es.addEventListener('payment_verified', (ev) => {
+          try {
+            const payload = JSON.parse((ev as MessageEvent).data) as {
+              bookingCode: string;
+              paymentReferenceNo?: string;
+              paymentVerifiedAt?: string;
+              paymentVerifiedBy?: string;
+            };
+            setBookings((prev) =>
+              prev.map((b) =>
+                b.bookingCode.toUpperCase() === payload.bookingCode.toUpperCase()
+                  ? {
+                      ...b,
+                      paymentStatus: 'Paid',
+                      paymentVerified: true,
+                      paymentVerificationStatus: 'verified',
+                      paymentReferenceNo: payload.paymentReferenceNo,
+                      paymentVerifiedAt: payload.paymentVerifiedAt,
+                      paymentVerifiedBy: payload.paymentVerifiedBy,
+                    }
+                  : b
+              )
+            );
+          } catch {
+            // ignore
+          }
+        });
+      } catch {
+        // Ignore when running purely static
+      }
+    }
+
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      bookingChannelRef.current?.close();
+      bookingChannelRef.current = null;
+      es?.close();
+    };
+  }, [isDemoMode, activeBookingsKey]);
+
+  const broadcastBookings = (next: BookingRecord[]) => {
+    try {
+      bookingChannelRef.current?.postMessage({ type: 'BOOKINGS_SYNC', payload: next });
+    } catch {
+      // ignore
+    }
+  };
 
   // Cross-tab real-time chat sync (Customer tab <-> Admin/Staff tab)
   useEffect(() => {
@@ -517,6 +649,10 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
   };
 
   const updateSettings = (patch: Partial<BusinessSettings>) => {
+    if (isDemoMode) {
+      notify('warning', 'Mode Demo dibatasi: perubahan konfigurasi produksi tidak disimpan.');
+      return;
+    }
     if (!hasPermission(role, 'manage_rbac_and_settings') && !hasPermission(role, 'manage_cms')) {
       notify('error', 'Akses ditolak: Anda tidak memiliki izin mengubah pengaturan.');
       return;
@@ -631,9 +767,14 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
           : totalAmount;
 
     const codeNum = 846 + bookings.length;
+    const prefix = isDemoMode ? 'DM-2026-0' : 'BF-2026-0';
+    const bookingCode = `${prefix}${codeNum}`;
+    const isFullPaidDigital =
+      input.paymentMethod !== 'Bayar di Lokasi' && depositPaid >= totalAmount;
     const booking: BookingRecord = {
       id: createIdempotencyKey('bk'),
-      bookingCode: `BF-2026-0${codeNum}`,
+      bookingCode,
+      qrToken: generateOpaqueQrToken(bookingCode),
       customerId: input.source === 'Online' ? user?.customerId ?? 'cus-rina' : createIdempotencyKey('cus'),
       customerName: sanitizePlainText(input.customerName, 80),
       customerPhone: sanitizePlainText(input.customerPhone, 30),
@@ -653,6 +794,16 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       paymentMethod: input.paymentMethod,
       paymentStatus:
         depositPaid === 0 ? 'Unpaid' : depositPaid >= totalAmount ? 'Paid' : 'Deposit Paid',
+      paymentVerified: isFullPaidDigital,
+      paymentVerificationStatus: isFullPaidDigital
+        ? 'verified'
+        : depositPaid > 0
+          ? 'processing'
+          : 'pending_payment',
+      paymentReferenceNo: isFullPaidDigital ? `DIG-${Date.now().toString().slice(-8)}` : undefined,
+      paymentVerifiedAt: isFullPaidDigital ? formatTimeNowWib() : undefined,
+      paymentVerifiedBy: isFullPaidDigital ? `Payment Gateway (${input.paymentMethod})` : undefined,
+      paymentVerifiedVia: isFullPaidDigital ? 'payment_gateway_webhook' : undefined,
       voucherCode: input.voucherCode?.trim().toUpperCase() || undefined,
       consultation: input.consultation,
       bomDeducted: false,
@@ -671,7 +822,11 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       ],
     };
 
-    setBookings((prev) => [booking, ...prev]);
+    setBookings((prev) => {
+      const next = [booking, ...prev];
+      broadcastBookings(next);
+      return next;
+    });
     if (pointsUsed > 0 && input.source === 'Online') {
       setLoyalty((prev) => ({ ...prev, points: Math.max(0, prev.points - pointsUsed) }));
     }
@@ -786,13 +941,16 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       }
     }
 
-    setBookings((prev) =>
-      prev.map((b) =>
+    setBookings((prev) => {
+      const next = prev.map((b) =>
         b.id !== bookingId
           ? b
           : {
               ...b,
               status: newStatus,
+              checkedInAt: newStatus === 'Checked-in' ? formatTimeNowWib() : b.checkedInAt,
+              checkedInBy: newStatus === 'Checked-in' ? user?.name ?? 'Admin' : b.checkedInBy,
+              checkedInByRole: newStatus === 'Checked-in' ? role : b.checkedInByRole,
               bomDeducted: newStatus === 'Completed' ? true : b.bomDeducted,
               pointsCredited: newStatus === 'Completed' ? true : b.pointsCredited,
               statusHistory: [
@@ -800,10 +958,215 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
                 { at: formatTimeNowWib(), actor: user?.name ?? 'Admin', from: b.status, to: newStatus, reason },
               ],
             }
-      )
-    );
+      );
+      broadcastBookings(next);
+      return next;
+    });
     appendAudit('BOOKING_STATUS_CHANGED', target.bookingCode, `${target.status} -> ${newStatus}`);
     notify('success', `Status ${target.bookingCode} diperbarui menjadi ${newStatus}.`);
+  };
+
+  // Verified QR Code lookup (validates token, booking status, blocks cancelled & double check-in)
+  const verifyBookingQr = async (rawPayload: string) => {
+    const parsed = parseBookingQrPayload(rawPayload);
+    if (!parsed) {
+      return { ok: false, error: 'Format QR Code tidak dikenali sebagai bukti booking resmi Aurelia House of Beauty.' };
+    }
+
+    // Attempt backend validation first when API is active
+    try {
+      const res = await fetch('/api/v1/checkin/verify-qr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ bookingCode: parsed.bookingCode, qrToken: parsed.token }),
+      });
+      if (res.status !== 404 && res.status !== 502 && res.status !== 503 && res.status !== 401) {
+        const data = await res.json();
+        if (!res.ok) {
+          return { ok: false, error: data.message ?? 'QR Code tidak valid.' };
+        }
+      }
+    } catch {
+      // Standalone client fallback
+    }
+
+    const booking = bookings.find((b) => b.bookingCode.toUpperCase() === parsed.bookingCode.toUpperCase());
+    if (!booking) {
+      return { ok: false, error: `Kode booking ${parsed.bookingCode} tidak ditemukan pada jadwal aktif.` };
+    }
+    if (!verifyQrTokenMatches(booking, parsed.token)) {
+      appendAudit('QR_REJECTED', booking.bookingCode, 'Token QR tidak cocok / tidak valid', 'Diblokir');
+      return { ok: false, error: 'Token keamanan QR Code tidak valid atau tidak sesuai dengan kode booking ini.' };
+    }
+    if (booking.status === 'Cancelled') {
+      return { ok: false, error: `Booking ${booking.bookingCode} telah dibatalkan dan tidak dapat check-in.` };
+    }
+    if (booking.status === 'Checked-in' || booking.status === 'In Service' || booking.status === 'Completed') {
+      return {
+        ok: false,
+        error: `Booking ${booking.bookingCode} sudah melakukan check-in sebelumnya (${booking.checkedInAt ?? 'tercatat'}). Double check-in dicegah.`,
+      };
+    }
+
+    return { ok: true, booking, token: parsed.token };
+  };
+
+  const confirmBookingCheckIn = async (bookingCode: string, qrToken?: string) => {
+    if (role !== 'admin' && role !== 'owner') {
+      return { ok: false, error: 'Hanya Admin atau Owner berwenang yang dapat mengonfirmasi check-in.' };
+    }
+
+    const bk = bookings.find((b) => b.bookingCode.toUpperCase() === bookingCode.trim().toUpperCase());
+    if (!bk) return { ok: false, error: 'Booking tidak ditemukan.' };
+    if (bk.status === 'Cancelled') return { ok: false, error: 'Booking yang dibatalkan tidak dapat check-in.' };
+    if (bk.status === 'Checked-in' || bk.status === 'In Service' || bk.status === 'Completed') {
+      return { ok: false, error: 'Double check-in dicegah: booking ini sudah tercatat Checked-in.' };
+    }
+    if (!verifyQrTokenMatches(bk, qrToken)) {
+      return { ok: false, error: 'Token QR tidak valid.' };
+    }
+
+    try {
+      const res = await fetch('/api/v1/checkin/confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ bookingCode: bk.bookingCode, qrToken }),
+      });
+      if (res.status !== 404 && res.status !== 502 && res.status !== 503 && res.status !== 401) {
+        const data = await res.json();
+        if (!res.ok) return { ok: false, error: data.message ?? 'Konfirmasi check-in gagal di backend.' };
+      }
+    } catch {
+      // Standalone mode
+    }
+
+    const nowWib = formatTimeNowWib();
+    const actorName = user?.name ?? 'Admin Operasional';
+    let updatedRecord: BookingRecord | undefined;
+
+    setBookings((prev) => {
+      const next = prev.map((b) => {
+        if (b.id !== bk.id) return b;
+        updatedRecord = {
+          ...b,
+          status: 'Checked-in',
+          checkedInAt: nowWib,
+          checkedInBy: actorName,
+          checkedInByRole: role,
+          statusHistory: [
+            ...b.statusHistory,
+            {
+              at: nowWib,
+              actor: actorName,
+              from: b.status,
+              to: 'Checked-in',
+              reason: 'Konfirmasi QR Check-in via Scanner Admin',
+            },
+          ],
+        };
+        return updatedRecord;
+      });
+      broadcastBookings(next);
+      return next;
+    });
+
+    appendAudit('QR_CHECKIN_CONFIRMED', bk.bookingCode, `Check-in diproses oleh ${actorName} pada ${nowWib}`);
+    notify('success', `Check-in ${bk.bookingCode} (${bk.customerName}) berhasil! Status pelanggan diperbarui otomatis.`);
+    return { ok: true, booking: updatedRecord ?? bk };
+  };
+
+  const revertBookingCheckIn = async (bookingCode: string, reason: string) => {
+    if (role !== 'admin' && role !== 'owner') {
+      return { ok: false, error: 'Hanya Admin atau Owner yang dapat membatalkan status check-in.' };
+    }
+    const bk = bookings.find((b) => b.bookingCode.toUpperCase() === bookingCode.trim().toUpperCase());
+    if (!bk || bk.status !== 'Checked-in') {
+      return { ok: false, error: 'Hanya booking berstatus Checked-in yang dapat dibatalkan check-in-nya.' };
+    }
+    try {
+      await fetch('/api/v1/checkin/revert', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ bookingCode: bk.bookingCode, reason }),
+      });
+    } catch {
+      // Standalone mode
+    }
+
+    const actorName = user?.name ?? 'Admin Operasional';
+    setBookings((prev) => {
+      const next = prev.map((b) =>
+        b.id !== bk.id
+          ? b
+          : {
+              ...b,
+              status: 'Confirmed' as BookingStatus,
+              checkedInAt: undefined,
+              checkedInBy: undefined,
+              checkedInByRole: undefined,
+              statusHistory: [
+                ...b.statusHistory,
+                { at: formatTimeNowWib(), actor: actorName, from: 'Checked-in', to: 'Confirmed', reason: `Batal check-in: ${reason}` },
+              ],
+            }
+      );
+      broadcastBookings(next);
+      return next;
+    });
+    appendAudit('QR_CHECKIN_REVERTED', bk.bookingCode, `Dibatalkan oleh ${actorName}: ${reason}`);
+    notify('info', `Status check-in ${bk.bookingCode} dikembalikan ke Confirmed dan tercatat di audit log.`);
+    return { ok: true };
+  };
+
+  const verifyBookingPayment = async (bookingId: string, paymentMethod: string, referenceNo?: string) => {
+    if (role !== 'admin' && role !== 'owner') {
+      return { ok: false, error: 'Verifikasi pembayaran hanya dapat dilakukan oleh Admin atau Owner berwenang.' };
+    }
+    const bk = bookings.find((b) => b.id === bookingId || b.bookingCode === bookingId);
+    if (!bk) return { ok: false, error: 'Booking tidak ditemukan.' };
+
+    const ref = referenceNo?.trim() || `VER-${Date.now().toString().slice(-8)}`;
+    const verifiedAt = formatTimeNowWib();
+    const verifier = `${user?.name ?? 'Admin'} (${paymentMethod})`;
+
+    try {
+      await fetch('/api/v1/payments/verify-manual', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ bookingCode: bk.bookingCode, paymentMethod, referenceNo: ref }),
+      });
+    } catch {
+      // Standalone fallback
+    }
+
+    setBookings((prev) => {
+      const next = prev.map((b) =>
+        b.id !== bk.id
+          ? b
+          : {
+              ...b,
+              paymentMethod: (paymentMethod as BookingRecord['paymentMethod']) || b.paymentMethod,
+              paymentStatus: 'Paid' as const,
+              depositPaid: b.totalAmount,
+              paymentVerified: true,
+              paymentVerificationStatus: 'verified' as const,
+              paymentReferenceNo: ref,
+              paymentVerifiedAt: verifiedAt,
+              paymentVerifiedBy: verifier,
+              paymentVerifiedVia: 'admin_cash_verification' as const,
+            }
+      );
+      broadcastBookings(next);
+      return next;
+    });
+
+    appendAudit('PAYMENT_VERIFIED', bk.bookingCode, `Ref ${ref} · Diverifikasi oleh ${verifier}`);
+    notify('success', `Pembayaran ${bk.bookingCode} terverifikasi! Stempel PAYMENT VERIFIED kini aktif pada PDF Invoice.`);
+    return { ok: true };
   };
 
   const assignStaffToBooking = (bookingId: string, staffId: string) => {
@@ -971,6 +1334,7 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
     }
 
     if (booking) {
+      void verifyBookingPayment(booking.id, payload.paymentMethod, tx.receiptNo);
       updateBookingStatus(booking.id, 'Completed', `Pelunasan POS ${tx.receiptNo}`);
     }
 
@@ -1363,6 +1727,10 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
   };
 
   const resolveApproval = (approvalId: string, decision: 'Approved' | 'Rejected') => {
+    if (isDemoMode) {
+      notify('warning', 'Mode Demo dibatasi: persetujuan keuangan produksi tidak diizinkan dalam sesi demo.');
+      return;
+    }
     if (!hasPermission(role, 'approve_refund_or_expense')) {
       notify('error', 'Hanya Owner yang dapat menyetujui/menolak permintaan ini.');
       return;
@@ -1382,6 +1750,10 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
   };
 
   const setGoLiveItemStatus = (id: string, status: GoLiveStatus) => {
+    if (isDemoMode) {
+      notify('warning', 'Mode Demo dibatasi: checklist Go-Live produksi hanya dapat diubah oleh Owner produksi.');
+      return;
+    }
     if (role !== 'owner') {
       notify('error', 'Hanya Owner yang dapat memperbarui status verifikasi Go-Live.');
       return;
@@ -1409,6 +1781,10 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
   };
 
   const updateMembershipConfig = (next: MembershipProgramConfig) => {
+    if (isDemoMode) {
+      notify('warning', 'Mode Demo dibatasi: konfigurasi membership produksi tidak diubah.');
+      return;
+    }
     if (role !== 'owner') {
       notify('error', 'Hanya Owner yang berwenang mengubah aturan membership & loyalty.');
       return;
@@ -1420,6 +1796,10 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
   };
 
   const saveReward = (reward: LoyaltyRewardItem) => {
+    if (isDemoMode) {
+      notify('warning', 'Mode Demo dibatasi: perubahan katalog reward produksi dibatasi.');
+      return;
+    }
     if (role !== 'owner') {
       notify('error', 'Hanya Owner yang berwenang mengelola katalog reward.');
       return;
@@ -1527,6 +1907,16 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
     });
     const compactDate = bk.date.replace(/-/g, '');
     const suffix = bk.bookingCode.split('-').pop() ?? '0001';
+    const derivedStatus =
+      bk.paymentVerificationStatus ??
+      (bk.paymentStatus === 'Paid' && bk.paymentVerified
+        ? 'verified'
+        : bk.status === 'Cancelled' || bk.paymentStatus === 'Refunded'
+          ? 'cancelled'
+          : bk.paymentStatus === 'Deposit Paid'
+            ? 'processing'
+            : 'pending_payment');
+    const isVerified = Boolean(bk.paymentVerified && bk.paymentStatus === 'Paid' && derivedStatus === 'verified');
     return {
       invoiceNo: `INV-${compactDate}-${suffix}`,
       bookingCode: bk.bookingCode,
@@ -1548,6 +1938,13 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       depositPaid: bk.depositPaid,
       paymentMethod: bk.paymentMethod,
       paymentStatus: bk.paymentStatus,
+      paymentVerified: isVerified,
+      paymentVerificationStatus: derivedStatus,
+      paymentReferenceNo: bk.paymentReferenceNo,
+      paymentDate: bk.paymentVerifiedAt?.split('·')[0]?.trim() ?? bk.date,
+      paymentVerifiedAt: isVerified ? bk.paymentVerifiedAt : undefined,
+      paymentVerifiedBy: isVerified ? bk.paymentVerifiedBy : undefined,
+      paymentVerifiedVia: isVerified ? bk.paymentVerifiedVia : undefined,
     };
   };
 
@@ -1675,6 +2072,10 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       checkSlotAvailability,
       createBooking,
       updateBookingStatus,
+      verifyBookingQr,
+      confirmBookingCheckIn,
+      revertBookingCheckIn,
+      verifyBookingPayment,
       assignStaffToBooking,
       updateTreatmentAndConsent,
       completePosCheckout,

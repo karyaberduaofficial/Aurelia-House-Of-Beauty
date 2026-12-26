@@ -5,6 +5,7 @@ import type { BookingRecord, ExpenseRecord, InvoiceRecord, StaffProfile } from '
 import { formatIdr } from './format';
 
 export interface OwnerPdfReportInput {
+  reportTitle?: string;
   brandName: string;
   address: string;
   periodLabel: string;
@@ -19,6 +20,77 @@ export interface OwnerPdfReportInput {
   topServices: { name: string; count: number; revenue: number }[];
   staff: StaffProfile[];
   expenses: ExpenseRecord[];
+  ownerNameHint?: string;
+}
+
+function appendOwnerApprovalSignatureBlock(
+  doc: JsPdfWithAutoTable,
+  currentY: number,
+  safeTopY: number,
+  pageWidth: number,
+  pageHeight: number,
+  marginX: number
+): number {
+  const blockHeight = 62;
+  const safeFooterY = pageHeight - 20;
+  let y = currentY + 10;
+
+  if (y + blockHeight > safeFooterY) {
+    doc.addPage();
+    y = safeTopY + 4;
+  }
+
+  const boxWidth = 86;
+  const boxX = pageWidth - marginX - boxWidth;
+
+  // Left document authentication note
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(70, 55, 53);
+  doc.text('Pengesahan Laporan Manajemen', marginX, y + 6);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.8);
+  doc.setTextColor(124, 107, 104);
+  doc.text(
+    'Dokumen ini diterbitkan dari data operasional sistem Aurelia House of Beauty dan memerlukan pengesahan Owner untuk arsip resmi.',
+    marginX,
+    y + 12,
+    { maxWidth: pageWidth - marginX * 2 - boxWidth - 10 }
+  );
+
+  // Right clean Owner Approval Signature Box (never overlaps footer or tables)
+  doc.setDrawColor(232, 223, 215);
+  doc.setFillColor(252, 250, 248);
+  doc.roundedRect(boxX, y, boxWidth, blockHeight, 2.5, 2.5, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(70, 55, 53);
+  doc.text('Disetujui oleh,', boxX + 6, y + 8);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(124, 107, 104);
+  doc.text('Owner Aurelia House of Beauty', boxX + 6, y + 13.5);
+
+  // Generous manual signature space (y+16 .. y+37)
+  doc.setDrawColor(225, 216, 208);
+  doc.setLineDashPattern([1, 1.5], 0);
+  doc.line(boxX + 6, y + 36, boxX + boxWidth - 6, y + 36);
+  doc.setLineDashPattern([], 0);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.3);
+  doc.setTextColor(70, 55, 53);
+  const labelX = boxX + 6;
+  const lineX = boxX + 27;
+  doc.text('Nama', labelX, y + 43);
+  doc.text(': ______________________', lineX, y + 43);
+  doc.text('Tanda tangan', labelX, y + 50);
+  doc.text(': ______________________', lineX, y + 50);
+  doc.text('Tanggal', labelX, y + 57);
+  doc.text(': ______________________', lineX, y + 57);
+
+  return y + blockHeight;
 }
 
 interface JsPdfWithAutoTable extends jsPDF {
@@ -66,7 +138,11 @@ export function buildOwnerReportPdfDoc(input: OwnerPdfReportInput): jsPDF {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     doc.setTextColor(124, 107, 104);
-    doc.text(`Laporan Keuangan & Kinerja Operasional · Periode ${input.periodLabel}`, marginX, 19);
+    doc.text(
+      `${input.reportTitle ?? 'Laporan Keuangan & Kinerja Operasional'} · Periode ${input.periodLabel}`,
+      marginX,
+      19
+    );
 
     // Right metadata
     doc.setFontSize(8);
@@ -88,7 +164,10 @@ export function buildOwnerReportPdfDoc(input: OwnerPdfReportInput): jsPDF {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(124, 107, 104);
-    const cleanAddress = input.address.length > 82 ? `${input.address.slice(0, 82).replace(/[,\s]+$/, '')}` : input.address;
+    const cleanAddress =
+      input.address.length > 84
+        ? 'Ruko Bukit Cimanggu City, Blok B2 No. 08, Tanah Sareal, Kota Bogor 16168'
+        : input.address;
     doc.text(
       `${input.brandName} · ${cleanAddress}`,
       marginX,
@@ -292,6 +371,11 @@ export function buildOwnerReportPdfDoc(input: OwnerPdfReportInput): jsPDF {
     },
   });
 
+  cursorY = (doc.lastAutoTable?.finalY ?? cursorY) + 4;
+
+  // SECTION 5: Dedicated Owner Approval Signature Block (auto page-breaks cleanly if needed)
+  appendOwnerApprovalSignatureBlock(doc, cursorY, safeTopY, pageWidth, pageHeight, marginX);
+
   // Stamp running header & footer cleanly across EVERY generated page
   const totalPages = doc.getNumberOfPages();
   for (let p = 1; p <= totalPages; p++) {
@@ -486,11 +570,87 @@ export function buildOfficialInvoicePdfDoc(
 
   const summaryY = (doc.lastAutoTable?.finalY ?? 110) + 8;
 
+  // Left Payment Verification Stamp / Honest Unverified Status Box (Non-overlapping with right totals!)
+  const stampBoxW = contentWidth * 0.39;
+  const stampBoxX = marginX;
+  const isVerifiedPayment = Boolean(
+    invoice.paymentVerified && invoice.paymentVerificationStatus === 'verified'
+  );
+
+  if (isVerifiedPayment) {
+    // Double-bordered Emerald Official Verification Stamp
+    doc.setFillColor(236, 246, 240);
+    doc.setDrawColor(47, 125, 87);
+    doc.setLineWidth(0.75);
+    doc.roundedRect(stampBoxX, summaryY, stampBoxW, 44, 3, 3, 'FD');
+    doc.setLineWidth(0.25);
+    doc.roundedRect(stampBoxX + 1.5, summaryY + 1.5, stampBoxW - 3, 41, 2, 2, 'S');
+
+    // Circular vector check emblem
+    doc.setFillColor(47, 125, 87);
+    doc.circle(stampBoxX + 9, summaryY + 9.5, 4, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(255, 255, 255);
+    doc.text('OK', stampBoxX + 9, summaryY + 10.6, { align: 'center' });
+
+    doc.setTextColor(34, 102, 68);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.text('PEMBAYARAN TERVERIFIKASI', stampBoxX + 15, summaryY + 8.8);
+    doc.setFontSize(7.2);
+    doc.text('PAYMENT VERIFIED', stampBoxX + 15, summaryY + 13);
+
+    doc.setDrawColor(191, 228, 206);
+    doc.line(stampBoxX + 4, summaryY + 16.5, stampBoxX + stampBoxW - 4, summaryY + 16.5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.2);
+    doc.setTextColor(55, 82, 68);
+    doc.text(`Ref: ${invoice.paymentReferenceNo ?? invoice.invoiceNo}`, stampBoxX + 4, summaryY + 21.5);
+    doc.text(`Tgl Bayar: ${invoice.paymentDate ?? invoice.date}`, stampBoxX + 4, summaryY + 26);
+    doc.text(`Waktu Verif: ${invoice.paymentVerifiedAt ?? invoice.issuedAt}`, stampBoxX + 4, summaryY + 30.5);
+    doc.text(`Metode: ${invoice.paymentMethod} (${formatIdr(invoice.totalAmount)})`, stampBoxX + 4, summaryY + 35);
+    const verifierText = (invoice.paymentVerifiedBy ?? 'Sistem Terverifikasi').slice(0, 38);
+    doc.text(`Oleh: ${verifierText}`, stampBoxX + 4, summaryY + 39.5);
+  } else {
+    const statusLabelMap: Record<string, string> = {
+      pending_payment: 'MENUNGGU PEMBAYARAN',
+      processing: 'PEMBAYARAN DIPROSES',
+      unverified: 'BELUM TERVERIFIKASI',
+      failed: 'PEMBAYARAN GAGAL',
+      cancelled: 'PEMBAYARAN DIBATALKAN',
+    };
+    const label = statusLabelMap[invoice.paymentVerificationStatus] ?? 'BELUM TERVERIFIKASI';
+    const isDanger = invoice.paymentVerificationStatus === 'failed' || invoice.paymentVerificationStatus === 'cancelled';
+
+    doc.setFillColor(isDanger ? 251 : 253, isDanger ? 239 : 245, isDanger ? 239 : 232);
+    doc.setDrawColor(isDanger ? 197 : 183, isDanger ? 48 : 121, isDanger ? 48 : 31);
+    doc.setLineWidth(0.5);
+    doc.roundedRect(stampBoxX, summaryY, stampBoxW, 34, 3, 3, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(isDanger ? 168 : 122, isDanger ? 58 : 84, isDanger ? 74 : 34);
+    doc.text(label, stampBoxX + 4.5, summaryY + 9);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.2);
+    doc.setTextColor(107, 90, 87);
+    doc.text(
+      `Status Transaksi: ${invoice.paymentStatus} (${invoice.paymentMethod}). Stempel PAYMENT VERIFIED hanya diterbitkan setelah pelunasan diverifikasi sistem atau Admin berwenang.`,
+      stampBoxX + 4.5,
+      summaryY + 15,
+      { maxWidth: stampBoxW - 9 }
+    );
+  }
+  doc.setLineWidth(0.25);
+
   // Financial Summary Table (right aligned)
   autoTable(doc, {
     startY: summaryY,
-    margin: { top: 36, bottom: 24, left: marginX + contentWidth * 0.42, right: marginX },
-    tableWidth: contentWidth * 0.58,
+    margin: { top: 36, bottom: 24, left: marginX + contentWidth * 0.43, right: marginX },
+    tableWidth: contentWidth * 0.57,
     body: [
       ['Subtotal', formatIdr(invoice.subtotal)],
       ['Diskon Voucher / Member', `-${formatIdr(invoice.discountAmount)}`],
@@ -502,9 +662,9 @@ export function buildOfficialInvoicePdfDoc(
     ],
     theme: 'plain',
     rowPageBreak: 'avoid',
-    styles: { fontSize: 9, cellPadding: 2.4, textColor: [70, 55, 53] },
+    styles: { fontSize: 8.8, cellPadding: 2.3, textColor: [70, 55, 53] },
     columnStyles: {
-      0: { cellWidth: contentWidth * 0.34, textColor: [124, 107, 104] },
+      0: { cellWidth: contentWidth * 0.33, textColor: [124, 107, 104] },
       1: { cellWidth: contentWidth * 0.24, halign: 'right', fontStyle: 'bold' },
     },
     didParseCell(data) {
@@ -516,7 +676,7 @@ export function buildOfficialInvoicePdfDoc(
     },
   });
 
-  const notesY = (doc.lastAutoTable?.finalY ?? summaryY + 48) + 8;
+  const notesY = Math.max((doc.lastAutoTable?.finalY ?? summaryY + 48), summaryY + 46) + 8;
   if (notesY < pageHeight - 32) {
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(8);

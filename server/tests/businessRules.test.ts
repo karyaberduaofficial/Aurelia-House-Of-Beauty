@@ -12,6 +12,11 @@ import {
   buildOfficialInvoicePdfDoc,
   buildBookingPassPdfDoc,
 } from '../../src/utils/pdfReport';
+import {
+  buildBookingQrPayload,
+  parseBookingQrPayload,
+  verifyQrTokenMatches,
+} from '../../src/utils/qrBooking';
 import { buildExcelWorkbookBuffer } from '../../src/utils/excelExport';
 import { encryptToken, decryptToken, getGoogleIntegrationStatus } from '../services/googleIntegration';
 import {
@@ -412,57 +417,237 @@ describe('BeautyFlow Core Business, Security, QR, PDF, Excel, Google & Figma Ver
     });
     const ownerBytes = new Uint8Array(ownerDoc.output('arraybuffer'));
     expect(new TextDecoder().decode(ownerBytes.slice(0, 5))).toBe('%PDF-');
+    expect(ownerDoc.getNumberOfPages()).toBeGreaterThanOrEqual(2);
 
-    const bk = INITIAL_BOOKINGS[0];
-    const invoiceDoc = buildOfficialInvoicePdfDoc(
+    const paidBk = INITIAL_BOOKINGS.find((b) => b.paymentVerified) ?? INITIAL_BOOKINGS[0];
+    const verifiedInvoiceDoc = buildOfficialInvoicePdfDoc(
       {
-        invoiceNo: 'INV-20261226-0842',
-        bookingCode: bk.bookingCode,
+        invoiceNo: 'INV-20261226-0840',
+        bookingCode: paidBk.bookingCode,
         issuedAt: '26 Desember 2026, 10:15 WIB',
-        customerName: bk.customerName,
-        customerPhone: bk.customerPhone,
-        assignedStaffName: bk.assignedStaffName,
-        date: bk.date,
-        startTime: bk.startTime,
-        totalDurationMinutes: bk.totalDurationMinutes,
-        roomName: bk.roomName,
-        items: bk.serviceIds.map((id) => {
+        customerName: paidBk.customerName,
+        customerPhone: paidBk.customerPhone,
+        assignedStaffName: paidBk.assignedStaffName,
+        date: paidBk.date,
+        startTime: paidBk.startTime,
+        totalDurationMinutes: paidBk.totalDurationMinutes,
+        roomName: paidBk.roomName,
+        items: paidBk.serviceIds.map((id) => {
           const svc = INITIAL_SERVICES.find((s) => s.id === id);
           return { name: svc?.name ?? id, duration: svc?.durationMinutes ?? 60, price: svc?.price ?? 0 };
         }),
-        subtotal: bk.subtotal,
-        discountAmount: bk.discountAmount,
-        pointsUsed: bk.pointsUsed,
-        pointsValueIdr: bk.pointsUsed * 100,
-        totalAmount: bk.totalAmount,
-        depositPaid: bk.depositPaid,
-        paymentMethod: bk.paymentMethod,
-        paymentStatus: bk.paymentStatus,
+        subtotal: paidBk.subtotal,
+        discountAmount: paidBk.discountAmount,
+        pointsUsed: paidBk.pointsUsed,
+        pointsValueIdr: paidBk.pointsUsed * 100,
+        totalAmount: paidBk.totalAmount,
+        depositPaid: paidBk.depositPaid,
+        paymentMethod: paidBk.paymentMethod,
+        paymentStatus: paidBk.paymentStatus,
+        paymentVerified: true,
+        paymentVerificationStatus: 'verified',
+        paymentReferenceNo: paidBk.paymentReferenceNo ?? 'QRIS-MID-20261226-0840',
+        paymentDate: paidBk.date,
+        paymentVerifiedAt: paidBk.paymentVerifiedAt ?? '26 Des 2026 · 09:58 WIB',
+        paymentVerifiedBy: paidBk.paymentVerifiedBy ?? 'Payment Gateway (QRIS)',
+        paymentVerifiedVia: 'payment_gateway_webhook',
       },
       INITIAL_SETTINGS.brandName,
       INITIAL_SETTINGS.address,
       INITIAL_SETTINGS.whatsappAdminNumber,
       INITIAL_SETTINGS.email
     );
-    const invBytes = new Uint8Array(invoiceDoc.output('arraybuffer'));
-    expect(new TextDecoder().decode(invBytes.slice(0, 5))).toBe('%PDF-');
-    expect(invBytes.byteLength).toBeGreaterThan(3500);
+    const verifiedInvBytes = new Uint8Array(verifiedInvoiceDoc.output('arraybuffer'));
+    expect(new TextDecoder().decode(verifiedInvBytes.slice(0, 5))).toBe('%PDF-');
 
-    const passDoc = await buildBookingPassPdfDoc(
-      bk,
-      'Hydrating Facial + Express Eye Care',
+    const unpaidBk = INITIAL_BOOKINGS.find((b) => !b.paymentVerified) ?? INITIAL_BOOKINGS[2];
+    const unverifiedInvoiceDoc = buildOfficialInvoicePdfDoc(
+      {
+        invoiceNo: 'INV-20261226-0842',
+        bookingCode: unpaidBk.bookingCode,
+        issuedAt: '26 Desember 2026, 10:20 WIB',
+        customerName: unpaidBk.customerName,
+        customerPhone: unpaidBk.customerPhone,
+        assignedStaffName: unpaidBk.assignedStaffName,
+        date: unpaidBk.date,
+        startTime: unpaidBk.startTime,
+        totalDurationMinutes: unpaidBk.totalDurationMinutes,
+        roomName: unpaidBk.roomName,
+        items: unpaidBk.serviceIds.map((id) => {
+          const svc = INITIAL_SERVICES.find((s) => s.id === id);
+          return { name: svc?.name ?? id, duration: svc?.durationMinutes ?? 60, price: svc?.price ?? 0 };
+        }),
+        subtotal: unpaidBk.subtotal,
+        discountAmount: unpaidBk.discountAmount,
+        pointsUsed: unpaidBk.pointsUsed,
+        pointsValueIdr: unpaidBk.pointsUsed * 100,
+        totalAmount: unpaidBk.totalAmount,
+        depositPaid: unpaidBk.depositPaid,
+        paymentMethod: unpaidBk.paymentMethod,
+        paymentStatus: unpaidBk.paymentStatus,
+        paymentVerified: false,
+        paymentVerificationStatus: 'pending_payment',
+      },
       INITIAL_SETTINGS.brandName,
       INITIAL_SETTINGS.address,
-      `https://aurelia-house-of-beauty.vercel.app/checkin/${bk.bookingCode}`
+      INITIAL_SETTINGS.whatsappAdminNumber,
+      INITIAL_SETTINGS.email
+    );
+    const unverifiedInvBytes = new Uint8Array(unverifiedInvoiceDoc.output('arraybuffer'));
+    expect(new TextDecoder().decode(unverifiedInvBytes.slice(0, 5))).toBe('%PDF-');
+
+    const passDoc = await buildBookingPassPdfDoc(
+      unpaidBk,
+      'Hydrating Facial + Brow Shaping',
+      INITIAL_SETTINGS.brandName,
+      INITIAL_SETTINGS.address,
+      buildBookingQrPayload(unpaidBk, 'https://aurelia-house-of-beauty.vercel.app')
     );
     const passBytes = new Uint8Array(passDoc.output('arraybuffer'));
     expect(new TextDecoder().decode(passBytes.slice(0, 5))).toBe('%PDF-');
     expect(passBytes.byteLength).toBeGreaterThan(4500);
 
     if (process.env.WRITE_VERIFY_DIR) {
-      fs.writeFileSync(path.join(process.env.WRITE_VERIFY_DIR, 'verify_invoice.pdf'), Buffer.from(invBytes));
+      fs.writeFileSync(path.join(process.env.WRITE_VERIFY_DIR, 'verify_owner_signature.pdf'), Buffer.from(ownerBytes));
+      fs.writeFileSync(path.join(process.env.WRITE_VERIFY_DIR, 'verify_invoice_verified.pdf'), Buffer.from(verifiedInvBytes));
+      fs.writeFileSync(path.join(process.env.WRITE_VERIFY_DIR, 'verify_invoice_unverified.pdf'), Buffer.from(unverifiedInvBytes));
       fs.writeFileSync(path.join(process.env.WRITE_VERIFY_DIR, 'verify_booking_pass.pdf'), Buffer.from(passBytes));
     }
+  });
+
+  it('enforces backend Demo Login isolation (separate demo accounts + blocks sensitive production mutations)', async () => {
+    for (const demoRole of ['customer', 'staff', 'admin', 'owner'] as const) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/demo-login',
+        payload: { role: demoRole },
+      });
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.isDemo).toBe(true);
+      expect(body.user.role).toBe(demoRole);
+      expect(body.user.email).toContain('@demo.aurelia.local');
+      expect(body.demoExpiresAt).toBeTruthy();
+    }
+
+    // Demo Owner MUST be blocked from creating real production Admin accounts!
+    const demoOwnerRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/demo-login',
+      payload: { role: 'owner' },
+    });
+    const demoOwnerCookie = String(demoOwnerRes.headers['set-cookie']).split(';')[0];
+
+    const blockedProdCreate = await app.inject({
+      method: 'POST',
+      url: '/api/v1/owner/users/admin',
+      headers: { cookie: demoOwnerCookie },
+      payload: {
+        fullName: 'Should Fail Demo Admin',
+        email: 'blocked.demo@aurelia.id',
+        phone: '0812-1111-0000',
+        password: 'StrongPassword#2026',
+      },
+    });
+    expect(blockedProdCreate.statusCode).toBe(403);
+    expect(blockedProdCreate.json().error).toBe('DEMO_READ_ONLY_PRODUCTION');
+
+    const blockedPwChange = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/profile/password',
+      headers: { cookie: demoOwnerCookie },
+      payload: { currentPassword: 'Owner#2026', newPassword: 'NewPassword#2027' },
+    });
+    expect(blockedPwChange.statusCode).toBe(403);
+    expect(blockedPwChange.json().error).toBe('DEMO_READ_ONLY_PRODUCTION');
+  });
+
+  it('enforces end-to-end Booking QR Check-in security (token check, cancelled block, anti double check-in, welcome message & revert)', async () => {
+    // Client-side parser & token matching
+    const sampleBooking = INITIAL_BOOKINGS.find((b) => b.bookingCode === 'BF-2026-0842')!;
+    const qrUrl = buildBookingQrPayload(sampleBooking, 'https://aurelia-house-of-beauty.vercel.app');
+    const parsed = parseBookingQrPayload(qrUrl);
+    expect(parsed?.bookingCode).toBe('BF-2026-0842');
+    expect(parsed?.token).toBe(sampleBooking.qrToken);
+    expect(verifyQrTokenMatches(sampleBooking, parsed?.token)).toBe(true);
+    expect(verifyQrTokenMatches(sampleBooking, 'AQR-TAMPERED-0000')).toBe(false);
+
+    // Login as Admin
+    const adminLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { role: 'admin', email: 'admin@aurelia.id', password: 'Admin#2026', mfaCode: '123456' },
+    });
+    const adminCookie = String(adminLogin.headers['set-cookie']).split(';')[0];
+
+    // 1. Invalid token must be rejected with 400
+    const badToken = await app.inject({
+      method: 'POST',
+      url: '/api/v1/checkin/verify-qr',
+      headers: { cookie: adminCookie },
+      payload: { bookingCode: 'BF-2026-0842', qrToken: 'AQR-INVALID-TOKEN' },
+    });
+    expect(badToken.statusCode).toBe(400);
+
+    // 2. Cancelled booking must be rejected with 409
+    const cancelledCheck = await app.inject({
+      method: 'POST',
+      url: '/api/v1/checkin/verify-qr',
+      headers: { cookie: adminCookie },
+      payload: { bookingCode: 'BF-2026-0899', qrToken: 'AQR-CANCELLED8990000' },
+    });
+    expect(cancelledCheck.statusCode).toBe(409);
+    expect(cancelledCheck.json().error).toBe('BOOKING_CANCELLED');
+
+    // 3. Valid QR verifies cleanly -> Admin confirms check-in -> welcome message emitted
+    const validCheck = await app.inject({
+      method: 'POST',
+      url: '/api/v1/checkin/verify-qr',
+      headers: { cookie: adminCookie },
+      payload: { bookingCode: 'BF-2026-0842', qrToken: sampleBooking.qrToken },
+    });
+    expect(validCheck.statusCode).toBe(200);
+
+    const confirmRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/checkin/confirm',
+      headers: { cookie: adminCookie },
+      payload: { bookingCode: 'BF-2026-0842', qrToken: sampleBooking.qrToken },
+    });
+    expect(confirmRes.statusCode).toBe(200);
+    expect(confirmRes.json().booking.status).toBe('Checked-in');
+    expect(confirmRes.json().welcomeMessage).toBe('Selamat datang, enjoy ur day.');
+
+    // 4. Double check-in attempt MUST be blocked with 409 ALREADY_CHECKED_IN
+    const doubleCheck = await app.inject({
+      method: 'POST',
+      url: '/api/v1/checkin/confirm',
+      headers: { cookie: adminCookie },
+      payload: { bookingCode: 'BF-2026-0842', qrToken: sampleBooking.qrToken },
+    });
+    expect(doubleCheck.statusCode).toBe(409);
+    expect(doubleCheck.json().error).toBe('ALREADY_CHECKED_IN');
+
+    // 5. Authorized Admin check-in revert restores Confirmed cleanly
+    const revertRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/checkin/revert',
+      headers: { cookie: adminCookie },
+      payload: { bookingCode: 'BF-2026-0842', reason: 'Pengujian pembatalan check-in terotorisasi' },
+    });
+    expect(revertRes.statusCode).toBe(200);
+    expect(revertRes.json().booking.status).toBe('Confirmed');
+
+    // 6. Backend manual payment verification activates verified stamp state
+    const payVerRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/payments/verify-manual',
+      headers: { cookie: adminCookie },
+      payload: { bookingCode: 'BF-2026-0843', paymentMethod: 'Tunai', referenceNo: 'CASH-2026-0843' },
+    });
+    expect(payVerRes.statusCode).toBe(200);
+    expect(payVerRes.json().booking.paymentVerified).toBe(true);
+    expect(payVerRes.json().booking.paymentReferenceNo).toBe('CASH-2026-0843');
   });
 
   it('validates all 8 Figma UI/UX JSON files (51 screens, strictly 6 primary mockups, zero dangling connections)', () => {

@@ -52,12 +52,26 @@ body {
   outline-offset: 2px;
 }
 
-/* Native <dialog> modal scroll containment */
+/* Native <dialog> modal scroll containment & smooth @starting-style reveal */
 dialog:modal {
   overscroll-behavior: contain;
   margin: auto;
   max-height: calc(100dvh - 2rem);
   max-width: calc(100vw - 2rem);
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  transition:
+    opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    overlay 0.24s allow-discrete,
+    display 0.24s allow-discrete;
+}
+
+@starting-style {
+  dialog:modal {
+    opacity: 0;
+    transform: scale(0.97) translateY(10px);
+  }
 }
 
 dialog::backdrop {
@@ -200,15 +214,189 @@ select:user-invalid {
   }
 }
 
-.reveal-section {
-  opacity: 0;
-  transform: translate3d(0, 24px, 0);
-  transition: opacity 0.75s cubic-bezier(0.22, 1, 0.36, 1), transform 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+@keyframes gradientSilkFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
 }
 
-.reveal-section.is-visible {
+@keyframes pageFadeEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes scanBeamSweep {
+  0%, 100% {
+    transform: translateY(-76px);
+    opacity: 0.7;
+  }
+  50% {
+    transform: translateY(76px);
+    opacity: 1;
+  }
+}
+
+@keyframes successRingPop {
+  0% {
+    transform: scale(0.7);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes petalRotateSlow {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(8deg) scale(1.04);
+  }
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+.animate-gradient-silk {
+  background-size: 220% 220%;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: gradientSilkFlow 16s ease infinite;
+  }
+}
+
+.animate-page-enter {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: pageFadeEnter 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+.animate-scan-beam {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: scanBeamSweep 2.2s ease-in-out infinite;
+  }
+}
+
+.animate-success-pop {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: successRingPop 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+.animate-petal-soft {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: petalRotateSlow 14s ease-in-out infinite;
+  }
+}
+
+/* Varied Editorial Scroll-Triggered Reveals (Compositor-Only + Reduced-Motion Safe) */
+.reveal-section {
+  opacity: 0;
+  transform: translate3d(0, 26px, 0);
+  transition: opacity 0.8s cubic-bezier(0.22, 1, 0.36, 1), transform 0.8s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reveal-left {
+  opacity: 0;
+  transform: translate3d(-28px, 0, 0);
+  transition: opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1), transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reveal-right {
+  opacity: 0;
+  transform: translate3d(28px, 0, 0);
+  transition: opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1), transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reveal-mask {
+  opacity: 0;
+  clip-path: inset(0 0 18% 0 round 24px);
+  transform: scale(1.03);
+  transition:
+    opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+    clip-path 0.95s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.95s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reveal-zoom {
+  opacity: 0;
+  transform: scale(0.95);
+  transition: opacity 0.75s cubic-bezier(0.22, 1, 0.36, 1), transform 0.8s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reveal-section.is-visible,
+.reveal-left.is-visible,
+.reveal-right.is-visible,
+.reveal-mask.is-visible,
+.reveal-zoom.is-visible {
   opacity: 1;
-  transform: translate3d(0, 0, 0);
+  transform: translate3d(0, 0, 0) scale(1);
+  clip-path: inset(0 0 0 0 round 24px);
+}
+
+/* Native Scroll-Driven Subtle Zoom Enhancement on Supporting Browsers */
+@media (prefers-reduced-motion: no-preference) {
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
+    @keyframes beautyScrollLift {
+      from {
+        opacity: 0.75;
+        transform: translate3d(0, 18px, 0);
+      }
+      to {
+        opacity: 1;
+        transform: translate3d(0, 0, 0);
+      }
+    }
+    .scroll-beauty-lift {
+      animation: beautyScrollLift auto linear both;
+      animation-timeline: view(block);
+      animation-range: entry 0% entry 35%;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal-section,
+  .reveal-left,
+  .reveal-right,
+  .reveal-mask,
+  .reveal-zoom {
+    opacity: 1 !important;
+    transform: none !important;
+    clip-path: none !important;
+    transition: none !important;
+  }
+}
+
+/* Organic Editorial Arched Frame Utility */
+.arch-frame {
+  border-radius: 180px 180px 28px 28px;
+}
+
+.editorial-hover-lift {
+  transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.38s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease;
+}
+
+.editorial-hover-lift:hover {
+  transform: translate3d(0, -4px, 0);
+  box-shadow: 0 14px 32px rgba(70, 55, 53, 0.08);
 }
 
 .skeleton {

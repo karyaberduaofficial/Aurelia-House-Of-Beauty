@@ -68,6 +68,7 @@ interface AuthContextValue {
   activeSessions: ActiveSessionInfo[];
   loginHistory: LoginActivityRecord[];
   login: (input: LoginInput) => Promise<LoginResult>;
+  demoLogin: (role: UserRole) => Promise<LoginResult>;
   registerCustomer: (input: CustomerRegisterInput) => Promise<{ ok: boolean; error?: string }>;
   registerStaff: (input: StaffRegisterInput) => Promise<{ ok: boolean; message?: string; error?: string }>;
   createAdminByOwner: (input: AdminCreateInput) => Promise<{ ok: boolean; error?: string }>;
@@ -87,6 +88,69 @@ const LOGIN_HIST_KEY = 'aurelia_login_history_v3';
 const SESSIONS_KEY = 'aurelia_active_sessions_v3';
 const DEFAULT_TTL_MS = 1000 * 60 * 60 * 4;
 const REMEMBER_ME_TTL_MS = 1000 * 60 * 60 * 24 * 7;
+const DEMO_TTL_MS = 1000 * 60 * 60; // 60 minutes
+
+const DEDICATED_DEMO_USERS: Record<UserRole, Omit<AuthUser, 'sessionIssuedAt' | 'demoExpiresAt'>> = {
+  customer: {
+    id: 'demo-usr-customer',
+    email: 'demo.customer@demo.aurelia.local',
+    name: 'Nadia Demo (Customer)',
+    role: 'customer',
+    phone: '0812-0000-0101',
+    address: 'Bukit Cimanggu City (Lingkungan Demo)',
+    accountStatus: 'active',
+    emailVerified: true,
+    notificationPrefs: { booking: true, promo: true, security: true },
+    customerId: 'cus-demo-aurelia',
+    mfaVerified: false,
+    isDemo: true,
+  },
+  staff: {
+    id: 'demo-usr-staff',
+    email: 'demo.staf@demo.aurelia.local',
+    name: 'Zahra Demo (Staf)',
+    role: 'staff',
+    phone: '0812-0000-0102',
+    avatarUrl: '/images/staff-zahra.webp',
+    address: 'Tanah Sareal, Kota Bogor (Lingkungan Demo)',
+    accountStatus: 'active',
+    emailVerified: true,
+    notificationPrefs: { booking: true, promo: false, security: true },
+    staffId: 'stf-zahra',
+    staffPosition: 'Facial Therapist (Demo)',
+    staffSpecialties: ['Facial Cosmetics', 'Skin Preparation', 'Hygiene Treatment'],
+    staffAvailability: 'available',
+    staffPublishableExp: 'Akun demo terisolasi untuk eksplorasi operasional staf.',
+    mfaVerified: false,
+    isDemo: true,
+  },
+  admin: {
+    id: 'demo-usr-admin',
+    email: 'demo.admin@demo.aurelia.local',
+    name: 'Sari Demo (Admin)',
+    role: 'admin',
+    phone: '0812-0000-0103',
+    address: 'Bukit Cimanggu City (Lingkungan Demo)',
+    accountStatus: 'active',
+    emailVerified: true,
+    notificationPrefs: { booking: true, promo: false, security: true },
+    mfaVerified: true,
+    isDemo: true,
+  },
+  owner: {
+    id: 'demo-usr-owner',
+    email: 'demo.owner@demo.aurelia.local',
+    name: 'Ibu Ratu Demo (Owner)',
+    role: 'owner',
+    phone: '0812-0000-0104',
+    address: 'Bukit Cimanggu City (Lingkungan Demo)',
+    accountStatus: 'active',
+    emailVerified: true,
+    notificationPrefs: { booking: true, promo: false, security: true },
+    mfaVerified: true,
+    isDemo: true,
+  },
+};
 
 interface LocalAccountRecord {
   id: string;
@@ -467,6 +531,62 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const demoLogin = async (role: UserRole): Promise<LoginResult> => {
+    setIsLoading(true);
+    try {
+      const expiresAt = Date.now() + DEMO_TTL_MS;
+      let resolvedUser: AuthUser = {
+        ...DEDICATED_DEMO_USERS[role],
+        sessionIssuedAt: new Date().toISOString(),
+        demoExpiresAt: new Date(expiresAt).toISOString(),
+        isDemo: true,
+      };
+
+      // Always authenticate through backend demo endpoint first
+      try {
+        const res = await fetch('/api/v1/auth/demo-login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ role }),
+        });
+        if (res.status !== 404 && res.status !== 502 && res.status !== 503) {
+          const data = await res.json();
+          if (!res.ok) {
+            return { ok: false, error: data.message ?? 'Sesi demo tidak dapat dimulai.' };
+          }
+          if (data.user) {
+            resolvedUser = { ...data.user, isDemo: true, demoExpiresAt: data.demoExpiresAt ?? resolvedUser.demoExpiresAt };
+          }
+        }
+      } catch {
+        // Standalone SPA preview fallback — still strictly isolated to dedicated demo account
+      }
+
+      // Store demo session only in sessionStorage with strict 60-min expiry
+      sessionStorage.setItem(
+        SESSION_KEY,
+        JSON.stringify({ user: resolvedUser, expiresAt })
+      );
+      localStorage.removeItem(SESSION_KEY);
+      setUser(resolvedUser);
+      setLoginHistory((prev) => [
+        {
+          id: `lh-demo-${Date.now()}`,
+          email: resolvedUser.email,
+          role: resolvedUser.role,
+          deviceLabel: `Mode Demo · ${getDeviceLabel()}`,
+          outcome: 'success',
+          timestamp: new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) + ' WIB',
+        },
+        ...prev,
+      ]);
+      return { ok: true, user: resolvedUser };
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const registerCustomer = async (input: CustomerRegisterInput) => {
     const check = validatePasswordStrength(input.password);
     if (!check.valid) return { ok: false, error: check.hint };
@@ -561,6 +681,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const createAdminByOwner = async (input: AdminCreateInput) => {
+    if (user?.isDemo) {
+      return { ok: false, error: 'Mode Demo dibatasi: pembuatan akun Admin produksi tidak diizinkan dalam sesi demo.' };
+    }
     if (user?.role !== 'owner') {
       return { ok: false, error: 'Akses ditolak: Hanya Owner yang dapat membuat akun Admin.' };
     }
@@ -605,6 +728,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateManagedUserStatus = async (userId: string, status: AccountStatus) => {
+    if (user?.isDemo) {
+      return { ok: false, error: 'Mode Demo dibatasi: perubahan status akun operasional tidak diizinkan.' };
+    }
     if (user?.role !== 'owner' && user?.role !== 'admin') {
       return { ok: false, error: 'Akses ditolak.' };
     }
@@ -680,6 +806,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const changePassword = async (currentPassword: string, newPassword: string) => {
     if (!user) return { ok: false, error: 'Anda belum login.' };
+    if (user.isDemo) {
+      return { ok: false, error: 'Mode Demo dibatasi: kata sandi akun demo tidak dapat diubah.' };
+    }
     const check = validatePasswordStrength(newPassword);
     if (!check.valid) return { ok: false, error: check.hint };
 
@@ -817,6 +946,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       activeSessions,
       loginHistory,
       login,
+      demoLogin,
       registerCustomer,
       registerStaff,
       createAdminByOwner,

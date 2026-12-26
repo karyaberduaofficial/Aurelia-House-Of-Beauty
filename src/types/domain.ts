@@ -26,6 +26,8 @@ export interface AuthUser {
   customerId?: string;
   mfaVerified: boolean;
   sessionIssuedAt: string;
+  isDemo?: boolean;
+  demoExpiresAt?: string;
 }
 
 export interface ActiveSessionInfo {
@@ -184,9 +186,18 @@ export interface BeforeAfterRecord {
   marketingConsent: boolean;
 }
 
+export type PaymentVerificationStatus =
+  | 'verified'
+  | 'pending_payment'
+  | 'processing'
+  | 'unverified'
+  | 'failed'
+  | 'cancelled';
+
 export interface BookingRecord {
   id: string;
   bookingCode: string;
+  qrToken?: string;
   customerId: string;
   customerName: string;
   customerPhone: string;
@@ -207,6 +218,15 @@ export interface BookingRecord {
   depositPaid: number;
   paymentMethod: 'QRIS' | 'Virtual Account' | 'E-Wallet' | 'EDC / Kartu' | 'Tunai' | 'Bayar di Lokasi';
   paymentStatus: 'Unpaid' | 'Deposit Paid' | 'Paid' | 'Refund Pending' | 'Refunded';
+  paymentVerified?: boolean;
+  paymentVerificationStatus?: PaymentVerificationStatus;
+  paymentReferenceNo?: string;
+  paymentVerifiedAt?: string;
+  paymentVerifiedBy?: string;
+  paymentVerifiedVia?: 'payment_gateway_webhook' | 'admin_cash_verification';
+  checkedInAt?: string;
+  checkedInBy?: string;
+  checkedInByRole?: UserRole;
   voucherCode?: string;
   consultation?: ConsultationRecord;
   treatmentNotes?: string;
@@ -418,6 +438,13 @@ export interface InvoiceRecord {
   depositPaid: number;
   paymentMethod: string;
   paymentStatus: string;
+  paymentVerified: boolean;
+  paymentVerificationStatus: PaymentVerificationStatus;
+  paymentReferenceNo?: string;
+  paymentDate?: string;
+  paymentVerifiedAt?: string;
+  paymentVerifiedBy?: string;
+  paymentVerifiedVia?: 'payment_gateway_webhook' | 'admin_cash_verification';
   notes?: string;
 }
 

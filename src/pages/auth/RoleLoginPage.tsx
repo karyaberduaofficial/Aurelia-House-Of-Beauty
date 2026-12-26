@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
+  ArrowRight,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -8,6 +9,7 @@ import {
   KeyRound,
   Lock,
   ShieldCheck,
+  Sparkles,
   UserPlus,
 } from 'lucide-react';
 import { useAuth, validatePasswordStrength } from '../../store/AuthContext';
@@ -75,13 +77,15 @@ const SPECIALTY_OPTIONS = [
 
 export function RoleLoginPage({ role }: { role: UserRole }) {
   const config = ROLE_CONFIGS[role];
-  const { login, registerCustomer, registerStaff, requestPasswordReset, completePasswordReset, isLoading } =
+  const { login, demoLogin, registerCustomer, registerStaff, requestPasswordReset, completePasswordReset, isLoading } =
     useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const fromPath = (location.state as { from?: string } | null)?.from;
 
+  const [accessType, setAccessType] = useState<'account' | 'demo'>('account');
   const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [demoLoadingRole, setDemoLoadingRole] = useState<UserRole | null>(null);
 
   // Login fields — strictly empty by default so browser password manager autofills securely per user
   const [email, setEmail] = useState('');
@@ -132,6 +136,19 @@ export function RoleLoginPage({ role }: { role: UserRole }) {
     const target =
       fromPath && fromPath.startsWith(getHomeRouteForRole(role)) ? fromPath : getHomeRouteForRole(role);
     navigate(target, { replace: true });
+  };
+
+  const handleDemoLogin = async (demoRole: UserRole) => {
+    setError(null);
+    setSuccessMsg(null);
+    setDemoLoadingRole(demoRole);
+    const res = await demoLogin(demoRole);
+    setDemoLoadingRole(null);
+    if (!res.ok) {
+      setError(res.error ?? 'Sesi demo gagal dimulai.');
+      return;
+    }
+    navigate(getHomeRouteForRole(demoRole), { replace: true });
   };
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
@@ -286,6 +303,105 @@ export function RoleLoginPage({ role }: { role: UserRole }) {
 
           {/* Right Form Container */}
           <div className="p-7 md:col-span-7 md:p-9">
+            {/* Primary Auth Mode Switcher: Login Akun vs Masuk sebagai Demo */}
+            <div className="mb-5 grid grid-cols-2 rounded-2xl border border-[#E8DFD7] bg-[#F5EFE9] p-1 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => {
+                  setAccessType('account');
+                  setError(null);
+                }}
+                className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl transition-all ${
+                  accessType === 'account' ? 'bg-white text-[#463735] shadow-xs' : 'text-[#7C6B68] hover:text-[#463735]'
+                }`}
+              >
+                <Lock className="h-3.5 w-3.5 text-[#B97883]" />
+                Login Menggunakan Akun
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAccessType('demo');
+                  setError(null);
+                  setSuccessMsg(null);
+                }}
+                className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl transition-all ${
+                  accessType === 'demo' ? 'bg-[#463735] text-white shadow-xs' : 'text-[#7C6B68] hover:text-[#463735]'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[#C9AE83]" />
+                Masuk sebagai Demo
+              </button>
+            </div>
+
+            {accessType === 'demo' ? (
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-[#E9D9BD] bg-[#FBF5EA] p-4 text-xs leading-relaxed text-[#5C4530]">
+                  <p className="font-bold text-[#463735]">Akses Demo Instan Terisolasi (Tanpa Input Email/Password)</p>
+                  <p className="mt-1">
+                    Pilih peran di bawah untuk mencoba seluruh fitur dashboard menggunakan akun demo khusus yang
+                    terpisah dari data produksi (masa berlaku sesi 60 menit, perubahan konfigurasi produksi dibatasi).
+                  </p>
+                </div>
+
+                {error && (
+                  <div role="alert" className="rounded-xl border border-[#F0CFD4] bg-[#FBEFEF] px-3.5 py-2.5 text-xs font-medium text-[#A83A4A]">
+                    {error}
+                  </div>
+                )}
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {(
+                    [
+                      {
+                        key: 'owner' as UserRole,
+                        title: 'Demo Owner',
+                        desc: 'BI Keuangan, PDF bertanda tangan, Excel 5-Sheet, Membership & Audit Log.',
+                        accent: 'border-[#C9AE83] bg-[#FBF7F0]',
+                      },
+                      {
+                        key: 'admin' as UserRole,
+                        title: 'Demo Admin',
+                        desc: 'Kalender terpadu, Live Camera QR Scanner Check-in, POS & Verifikasi Bayar.',
+                        accent: 'border-[#E8C9CE] bg-[#FCF7F8]',
+                      },
+                      {
+                        key: 'staff' as UserRole,
+                        title: 'Demo Staf',
+                        desc: 'Jadwal penugasan pribadi, catatan treatment, aftercare & Q&A.',
+                        accent: 'border-[#E8DFD7] bg-[#FAF8F6]',
+                      },
+                      {
+                        key: 'customer' as UserRole,
+                        title: 'Demo Customer',
+                        desc: 'Booking aktif, QR Check-in real-time, Invoice PDF & Loyalty Point.',
+                        accent: 'border-[#C9E6D6] bg-[#F4FAF6]',
+                      },
+                    ]
+                  ).map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      disabled={demoLoadingRole !== null}
+                      onClick={() => void handleDemoLogin(item.key)}
+                      className={`group flex flex-col justify-between rounded-2xl border p-4 text-left transition-all duration-300 hover:-translate-y-0.5 hover:border-[#B97883] hover:shadow-sm disabled:opacity-60 ${item.accent}`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-bold text-[#463735]">{item.title}</span>
+                          <ArrowRight className="h-4 w-4 text-[#B97883] transition-transform group-hover:translate-x-0.5" />
+                        </div>
+                        <p className="mt-1.5 text-[11.5px] leading-relaxed text-[#6B5A57]">{item.desc}</p>
+                      </div>
+                      <p className="mt-3 text-[11px] font-semibold text-[#9A5562]">
+                        {demoLoadingRole === item.key ? 'Mengautentikasi Sesi Demo...' : 'Masuk Instan →'}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <>
             {config.allowSelfRegister && (
               <div className="mb-5 grid grid-cols-2 rounded-xl border border-[#EFE6DC] bg-[#FAF7F4] p-1 text-xs font-semibold">
                 <button
@@ -648,6 +764,8 @@ export function RoleLoginPage({ role }: { role: UserRole }) {
                   {role === 'customer' ? 'Buat Akun Pelanggan' : 'Kirim Pendaftaran Staf'}
                 </button>
               </form>
+            )}
+              </>
             )}
           </div>
         </div>

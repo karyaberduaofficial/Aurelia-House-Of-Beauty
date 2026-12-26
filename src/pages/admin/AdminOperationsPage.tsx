@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { QrCode, Plus, AlertTriangle, CheckCircle2, FileSpreadsheet, Receipt } from 'lucide-react';
+import { QrCode, Plus, AlertTriangle, CheckCircle2, FileSpreadsheet, Receipt, RotateCcw, ShieldCheck } from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
 import { bookingStatusTone, StatusBadge } from '../../components/ui/StatusBadge';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { InvoiceModal } from '../../components/ui/InvoiceModal';
+import { AdminQrScannerModal } from '../../components/admin/AdminQrScannerModal';
 import { downloadExcelReport } from '../../utils/excelExport';
 
 export function AdminOperationsPage() {
@@ -18,6 +19,9 @@ export function AdminOperationsPage() {
     inventory,
     createBooking,
     updateBookingStatus,
+    confirmBookingCheckIn,
+    revertBookingCheckIn,
+    verifyBookingPayment,
     assignStaffToBooking,
     buildInvoiceForBooking,
     notify,
@@ -26,13 +30,12 @@ export function AdminOperationsPage() {
   const [walkInOpen, setWalkInOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [invoiceBookingId, setInvoiceBookingId] = useState<string | null>(null);
-  const [qrCodeInput, setQrCodeInput] = useState('BF-2026-0842');
   const [walkName, setWalkName] = useState('');
   const [walkPhone, setWalkPhone] = useState('');
   const [walkServiceId, setWalkServiceId] = useState(services[0].id);
   const [walkTime, setWalkTime] = useState('15:00');
   const [selectedBookingId, setSelectedBookingId] = useState<string>(
-    bookings.find((b) => !b.assignedStaffId)?.id ?? bookings[0].id
+    bookings.find((b) => !b.assignedStaffId)?.id ?? bookings[0]?.id ?? ''
   );
 
   const todayBookings = bookings.filter((b) => b.date === '2026-12-26');
@@ -62,19 +65,6 @@ export function AdminOperationsPage() {
       setWalkName('');
       setWalkPhone('');
     }
-  };
-
-  const handleQrVerify = (e: React.FormEvent) => {
-    e.preventDefault();
-    const raw = qrCodeInput.trim();
-    const extracted = raw.includes('/checkin/') ? raw.split('/checkin/').pop() ?? raw : raw;
-    const bk = bookings.find((b) => b.bookingCode.toUpperCase() === extracted.trim().toUpperCase());
-    if (!bk) {
-      notify('error', `Kode booking ${extracted} tidak ditemukan.`);
-      return;
-    }
-    updateBookingStatus(bk.id, 'Checked-in', 'Verifikasi QR Check-in di resepsionis');
-    setQrOpen(false);
   };
 
   return (
@@ -234,7 +224,7 @@ export function AdminOperationsPage() {
                           <StatusBadge tone={bookingStatusTone(bk.status)}>{bk.status}</StatusBadge>
                         </td>
                         <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                          <div className="inline-flex items-center gap-1.5">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                             <button
                               type="button"
                               onClick={() => setInvoiceBookingId(bk.id)}
@@ -243,23 +233,43 @@ export function AdminOperationsPage() {
                             >
                               <Receipt className="inline h-3 w-3 text-[#B97883]" /> Invoice
                             </button>
+                            {!bk.paymentVerified && bk.status !== 'Cancelled' && (
+                              <button
+                                type="button"
+                                onClick={() => void verifyBookingPayment(bk.id, bk.paymentMethod)}
+                                title="Verifikasi Pelunasan untuk Stempel Invoice"
+                                className="rounded-lg border border-[#C9E6D6] bg-[#ECF6F0] px-2 py-1 text-[11px] font-semibold text-[#2F7D57] hover:bg-[#DCF0E4]"
+                              >
+                                <ShieldCheck className="inline h-3 w-3" /> Verifikasi Bayar
+                              </button>
+                            )}
                             {bk.status === 'Confirmed' && (
                               <button
                                 type="button"
-                                onClick={() => updateBookingStatus(bk.id, 'Checked-in')}
+                                onClick={() => void confirmBookingCheckIn(bk.bookingCode)}
                                 className="rounded-lg border border-[#E8DFD7] bg-white px-2.5 py-1 text-[11px] font-semibold hover:bg-[#FAF7F4]"
                               >
                                 Check-in
                               </button>
                             )}
                             {bk.status === 'Checked-in' && (
-                              <button
-                                type="button"
-                                onClick={() => updateBookingStatus(bk.id, 'In Service')}
-                                className="rounded-lg bg-[#B97883] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#A46570]"
-                              >
-                                Mulai Layanan
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => updateBookingStatus(bk.id, 'In Service')}
+                                  className="rounded-lg bg-[#B97883] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#A46570]"
+                                >
+                                  Mulai Layanan
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Batalkan status check-in (tercatat di audit log)"
+                                  onClick={() => void revertBookingCheckIn(bk.bookingCode, 'Koreksi kedatangan oleh Admin')}
+                                  className="rounded-lg border border-[#F0CFD4] bg-white px-2 py-1 text-[11px] font-semibold text-[#A83A4A] hover:bg-[#FBEFEF]"
+                                >
+                                  <RotateCcw className="inline h-3 w-3" />
+                                </button>
+                              </>
                             )}
                             {bk.status === 'In Service' && (
                               <button
@@ -445,36 +455,8 @@ export function AdminOperationsPage() {
         </form>
       </ModalDialog>
 
-      {/* QR Check-in Verification Modal */}
-      <ModalDialog
-        open={qrOpen}
-        onClose={() => setQrOpen(false)}
-        title="Verifikasi QR Check-in"
-        subtitle="Masukkan atau pindai kode booking pelanggan"
-        maxWidthClass="max-w-sm"
-      >
-        <form onSubmit={handleQrVerify} className="space-y-3 text-xs">
-          <div>
-            <label htmlFor="qr-code-input" className="block font-semibold text-[#463735]">
-              Kode Booking Pelanggan
-            </label>
-            <input
-              id="qr-code-input"
-              type="text"
-              required
-              value={qrCodeInput}
-              onChange={(e) => setQrCodeInput(e.target.value)}
-              className="mt-1 min-h-[42px] w-full rounded-xl border border-[#E8DFD7] px-3 font-mono text-sm uppercase"
-            />
-          </div>
-          <button
-            type="submit"
-            className="min-h-[44px] w-full rounded-xl bg-[#B97883] text-xs font-semibold text-white hover:bg-[#A46570]"
-          >
-            Verifikasi &amp; Tandai Checked-in
-          </button>
-        </form>
-      </ModalDialog>
+      {/* Genuine Live Camera QR Scanner Modal */}
+      <AdminQrScannerModal open={qrOpen} onClose={() => setQrOpen(false)} />
 
       <InvoiceModal
         open={Boolean(invoiceBookingId)}

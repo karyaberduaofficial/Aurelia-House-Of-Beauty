@@ -42,6 +42,8 @@ export interface SessionUser {
   customerId?: string;
   mfaVerified: boolean;
   sessionIssuedAt: string;
+  isDemo?: boolean;
+  demoExpiresAt?: string;
 }
 
 interface StoredAccount {
@@ -94,6 +96,225 @@ const SESSION_SECRET = process.env.SESSION_SECRET ?? crypto.randomBytes(32).toSt
 const SESSION_COOKIE_NAME = 'aurelia_session';
 const DEFAULT_TTL_MS = 1000 * 60 * 60 * 4; // 4 hours
 const REMEMBER_ME_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+const DEMO_TTL_MS = 1000 * 60 * 60; // 60 minutes strict demo expiry
+
+interface ServerBookingCheckinState {
+  bookingCode: string;
+  qrToken: string;
+  customerName: string;
+  treatmentSummary: string;
+  date: string;
+  startTime: string;
+  durationMinutes: number;
+  assignedStaffName?: string;
+  status: 'Confirmed' | 'Checked-in' | 'In Service' | 'Completed' | 'Cancelled';
+  checkedInAt?: string;
+  checkedInBy?: string;
+  checkedInByRole?: UserRole;
+  paymentStatus: 'Unpaid' | 'Deposit Paid' | 'Paid' | 'Refunded';
+  paymentVerified: boolean;
+  paymentVerificationStatus: 'verified' | 'pending_payment' | 'processing' | 'unverified' | 'failed' | 'cancelled';
+  paymentReferenceNo?: string;
+  paymentVerifiedAt?: string;
+  paymentVerifiedBy?: string;
+  isDemoBooking?: boolean;
+}
+
+const serverBookings = new Map<string, ServerBookingCheckinState>([
+  [
+    'BF-2026-0842',
+    {
+      bookingCode: 'BF-2026-0842',
+      qrToken: 'AQR-7F4B1C8832D9E640',
+      customerName: 'Rina Kartika',
+      treatmentSummary: 'Hydrating Facial + Brow Shaping',
+      date: '2026-12-26',
+      startTime: '11:00',
+      durationMinutes: 105,
+      assignedStaffName: 'Zahra Amalia',
+      status: 'Confirmed',
+      paymentStatus: 'Deposit Paid',
+      paymentVerified: false,
+      paymentVerificationStatus: 'pending_payment',
+    },
+  ],
+  [
+    'BF-2026-0840',
+    {
+      bookingCode: 'BF-2026-0840',
+      qrToken: 'AQR-8A1F3B2091E4C501',
+      customerName: 'Putri Amelia',
+      treatmentSummary: 'Hair Wash & Blow',
+      date: '2026-12-26',
+      startTime: '09:00',
+      durationMinutes: 60,
+      assignedStaffName: 'Nadia Putri',
+      status: 'Completed',
+      checkedInAt: '2026-12-26 · 08:55 WIB',
+      checkedInBy: 'Sari Wulandari (Admin)',
+      checkedInByRole: 'admin',
+      paymentStatus: 'Paid',
+      paymentVerified: true,
+      paymentVerificationStatus: 'verified',
+      paymentReferenceNo: 'QRIS-MID-20261226-0840',
+      paymentVerifiedAt: '2026-12-26 · 09:58 WIB',
+      paymentVerifiedBy: 'Payment Gateway (QRIS Webhook)',
+    },
+  ],
+  [
+    'BF-2026-0843',
+    {
+      bookingCode: 'BF-2026-0843',
+      qrToken: 'AQR-2D8E6A5190B4F312',
+      customerName: 'Dewi Lestari',
+      treatmentSummary: 'Pedicure Classic',
+      date: '2026-12-26',
+      startTime: '12:00',
+      durationMinutes: 60,
+      assignedStaffName: 'Keisha Maharani',
+      status: 'Confirmed',
+      paymentStatus: 'Unpaid',
+      paymentVerified: false,
+      paymentVerificationStatus: 'unverified',
+    },
+  ],
+  [
+    'DM-2026-0101',
+    {
+      bookingCode: 'DM-2026-0101',
+      qrToken: 'AQR-DEMO101F8A2C9B01',
+      customerName: 'Nadia Demo (Pelanggan)',
+      treatmentSummary: 'Hydrating Facial + Brow Shaping',
+      date: '2026-12-26',
+      startTime: '11:00',
+      durationMinutes: 105,
+      assignedStaffName: 'Zahra Amalia',
+      status: 'Confirmed',
+      paymentStatus: 'Paid',
+      paymentVerified: true,
+      paymentVerificationStatus: 'verified',
+      paymentReferenceNo: 'DEMO-QRIS-20261226-0101',
+      paymentVerifiedAt: '2026-12-26 · 09:40 WIB',
+      paymentVerifiedBy: 'Payment Gateway (QRIS Webhook)',
+      isDemoBooking: true,
+    },
+  ],
+  [
+    'BF-2026-0899',
+    {
+      bookingCode: 'BF-2026-0899',
+      qrToken: 'AQR-CANCELLED8990000',
+      customerName: 'Booking Dibatalkan',
+      treatmentSummary: 'Hair Spa',
+      date: '2026-12-26',
+      startTime: '15:00',
+      durationMinutes: 75,
+      status: 'Cancelled',
+      paymentStatus: 'Refunded',
+      paymentVerified: false,
+      paymentVerificationStatus: 'cancelled',
+    },
+  ],
+]);
+
+const checkinAuditLogs: {
+  id: string;
+  bookingCode: string;
+  action: 'verified_checkin' | 'reverted_checkin' | 'rejected_attempt';
+  actorName: string;
+  actorRole: UserRole;
+  reason?: string;
+  timestamp: string;
+}[] = [];
+
+const paymentVerificationLogs: {
+  id: string;
+  bookingCode: string;
+  referenceNo: string;
+  verifiedBy: string;
+  verifiedVia: string;
+  verifiedAt: string;
+}[] = [];
+
+const sseClients = new Set<FastifyReply>();
+
+function broadcastLiveBookingEvent(eventName: string, payload: unknown) {
+  const chunk = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const res of sseClients) {
+    try {
+      res.raw.write(chunk);
+    } catch {
+      sseClients.delete(res);
+    }
+  }
+}
+
+// Strictly isolated dedicated demo accounts (NEVER operational production accounts)
+const demoAccounts: Record<UserRole, SessionUser> = {
+  customer: {
+    id: 'demo-usr-customer',
+    email: 'demo.customer@demo.aurelia.local',
+    name: 'Nadia Demo (Customer)',
+    role: 'customer',
+    phone: '0812-0000-0101',
+    address: 'Bukit Cimanggu City (Lingkungan Demo)',
+    accountStatus: 'active',
+    emailVerified: true,
+    notificationPrefs: { booking: true, promo: true, security: true },
+    customerId: 'cus-demo-aurelia',
+    mfaVerified: false,
+    sessionIssuedAt: new Date().toISOString(),
+    isDemo: true,
+  },
+  staff: {
+    id: 'demo-usr-staff',
+    email: 'demo.staf@demo.aurelia.local',
+    name: 'Zahra Demo (Staf)',
+    role: 'staff',
+    phone: '0812-0000-0102',
+    avatarUrl: '/images/staff-zahra.webp',
+    address: 'Tanah Sareal, Kota Bogor (Lingkungan Demo)',
+    accountStatus: 'active',
+    emailVerified: true,
+    notificationPrefs: { booking: true, promo: false, security: true },
+    staffId: 'stf-zahra',
+    staffPosition: 'Facial Therapist (Demo)',
+    staffSpecialties: ['Facial Cosmetics', 'Skin Preparation', 'Hygiene Treatment'],
+    staffAvailability: 'available',
+    staffPublishableExp: 'Akun demo pelatihan staf untuk evaluasi fitur operasional.',
+    mfaVerified: false,
+    sessionIssuedAt: new Date().toISOString(),
+    isDemo: true,
+  },
+  admin: {
+    id: 'demo-usr-admin',
+    email: 'demo.admin@demo.aurelia.local',
+    name: 'Sari Demo (Admin)',
+    role: 'admin',
+    phone: '0812-0000-0103',
+    address: 'Bukit Cimanggu City (Lingkungan Demo)',
+    accountStatus: 'active',
+    emailVerified: true,
+    notificationPrefs: { booking: true, promo: false, security: true },
+    mfaVerified: true,
+    sessionIssuedAt: new Date().toISOString(),
+    isDemo: true,
+  },
+  owner: {
+    id: 'demo-usr-owner',
+    email: 'demo.owner@demo.aurelia.local',
+    name: 'Ibu Ratu Demo (Owner)',
+    role: 'owner',
+    phone: '0812-0000-0104',
+    address: 'Bukit Cimanggu City (Lingkungan Demo)',
+    accountStatus: 'active',
+    emailVerified: true,
+    notificationPrefs: { booking: true, promo: false, security: true },
+    mfaVerified: true,
+    sessionIssuedAt: new Date().toISOString(),
+    isDemo: true,
+  },
+};
 
 function hashPassword(password: string, salt: string): string {
   return crypto.scryptSync(password, salt, 32).toString('hex');
@@ -240,7 +461,7 @@ function resolveSession(request: FastifyRequest): SessionRecord | null {
   return record;
 }
 
-function requireRole(allowedRoles: UserRole[]) {
+function requireRole(allowedRoles: UserRole[], options?: { blockDemo?: boolean }) {
   return async (request: FastifyRequest, reply: FastifyReply) => {
     const session = resolveSession(request);
     if (!session) {
@@ -253,6 +474,12 @@ function requireRole(allowedRoles: UserRole[]) {
       return reply.status(403).send({
         error: 'FORBIDDEN_ROLE',
         message: `Role ${session.user.role} tidak memiliki otorisasi untuk endpoint ini.`,
+      });
+    }
+    if (options?.blockDemo && session.user.isDemo) {
+      return reply.status(403).send({
+        error: 'DEMO_READ_ONLY_PRODUCTION',
+        message: 'Mode Demo dibatasi: perubahan konfigurasi atau akun produksi tidak diizinkan dari sesi demo.',
       });
     }
     (request as FastifyRequest & { authSession?: SessionRecord; authUser?: SessionUser }).authSession = session;
@@ -428,8 +655,8 @@ app.post('/api/v1/auth/register/staff', async (request, reply) => {
   });
 });
 
-// Admin accounts can ONLY be created by Owner (ZERO public Admin registration!)
-app.post('/api/v1/owner/users/admin', { preHandler: requireRole(['owner']) }, async (request, reply) => {
+// Admin accounts can ONLY be created by production Owner (ZERO public Admin registration & blocked in Demo Mode!)
+app.post('/api/v1/owner/users/admin', { preHandler: requireRole(['owner'], { blockDemo: true }) }, async (request, reply) => {
   const parsed = AdminCreateSchema.safeParse(request.body);
   if (!parsed.success) {
     return reply.status(400).send({ error: 'VALIDATION_ERROR', message: 'Data akun Admin tidak valid.' });
@@ -451,8 +678,8 @@ app.post('/api/v1/owner/users/admin', { preHandler: requireRole(['owner']) }, as
   return reply.status(201).send({ ok: true, user: toSessionUser(acc) });
 });
 
-// Approve or reject pending Staff accounts (Admin or Owner)
-app.post('/api/v1/management/users/:id/status', { preHandler: requireRole(['admin', 'owner']) }, async (request, reply) => {
+// Approve or reject pending Staff accounts (Admin or Owner — blocked in Demo Mode for production accounts)
+app.post('/api/v1/management/users/:id/status', { preHandler: requireRole(['admin', 'owner'], { blockDemo: true }) }, async (request, reply) => {
   const { id } = request.params as { id: string };
   const body = (request.body ?? {}) as { status?: AccountStatus };
   if (!body.status || !['active', 'pending_approval', 'suspended'].includes(body.status)) {
@@ -549,6 +776,47 @@ app.post('/api/v1/auth/login', async (request, reply) => {
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(signSessionToken(jti))}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(ttlMs / 1000)}${secureFlag}`
   );
   return reply.status(200).send({ user: sessionUser, rememberMe: Boolean(rememberMe) });
+});
+
+// ---- Isolated Dedicated Demo Login (Backend-Authenticated, Separate Demo Accounts, 60-min TTL) ----
+app.post('/api/v1/auth/demo-login', async (request, reply) => {
+  const { role } = (request.body ?? {}) as { role?: UserRole };
+  if (!role || !['customer', 'staff', 'admin', 'owner'].includes(role)) {
+    return reply.status(400).send({ error: 'INVALID_DEMO_ROLE', message: 'Pilih role demo yang valid.' });
+  }
+  const template = demoAccounts[role];
+  const expiresAt = Date.now() + DEMO_TTL_MS;
+  const demoUser: SessionUser = {
+    ...template,
+    sessionIssuedAt: new Date().toISOString(),
+    isDemo: true,
+    demoExpiresAt: new Date(expiresAt).toISOString(),
+  };
+
+  const jti = crypto.randomBytes(24).toString('hex');
+  const deviceLabel = `Demo Mode · ${String(request.headers['user-agent'] ?? 'Browser').slice(0, 48)}`;
+  activeSessions.set(jti, {
+    jti,
+    userId: demoUser.id,
+    user: demoUser,
+    deviceLabel,
+    rememberMe: false,
+    createdAt: new Date().toISOString(),
+    expiresAt,
+  });
+
+  recordLoginEvent({ userId: demoUser.id, email: demoUser.email, role: demoUser.role, deviceLabel, outcome: 'success' });
+
+  const secureFlag = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  reply.header(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(signSessionToken(jti))}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(DEMO_TTL_MS / 1000)}${secureFlag}`
+  );
+  return reply.status(200).send({
+    user: demoUser,
+    isDemo: true,
+    demoExpiresAt: demoUser.demoExpiresAt,
+  });
 });
 
 app.post('/api/v1/auth/forgot-password', async (request, reply) => {
@@ -675,7 +943,7 @@ app.patch('/api/v1/profile', { preHandler: requireRole(['customer', 'staff', 'ad
   return reply.status(200).send({ ok: true, user: updated });
 });
 
-app.put('/api/v1/profile/password', { preHandler: requireRole(['customer', 'staff', 'admin', 'owner']) }, async (request, reply) => {
+app.put('/api/v1/profile/password', { preHandler: requireRole(['customer', 'staff', 'admin', 'owner'], { blockDemo: true }) }, async (request, reply) => {
   const parsed = ChangePasswordSchema.safeParse(request.body);
   if (!parsed.success) {
     return reply.status(400).send({ error: 'VALIDATION_ERROR', message: 'Lengkapi kata sandi lama dan baru.' });
@@ -771,7 +1039,7 @@ app.get('/api/v1/integrations/google/callback', async (request, reply) => {
   return reply.status(200).send({ ok: true, connectedEmail: result.connectedEmail });
 });
 
-app.post('/api/v1/integrations/google/disconnect', { preHandler: requireRole(['owner', 'admin']) }, async () => {
+app.post('/api/v1/integrations/google/disconnect', { preHandler: requireRole(['owner', 'admin'], { blockDemo: true }) }, async () => {
   return disconnectGoogleIntegration('salon_workspace');
 });
 
@@ -858,6 +1126,210 @@ app.post('/api/v1/payments/webhook', async (request, reply) => {
   if (processedWebhooks.has(eventId)) return reply.status(200).send({ status: 'already_processed' });
   processedWebhooks.add(eventId);
   return reply.status(200).send({ status: 'verified_and_recorded', eventId });
+});
+
+// ---- Integrated Booking QR Check-in Verification, Real-Time SSE Sync & Manual Payment Verification ----
+
+app.get('/api/v1/bookings/sync', async () => ({
+  bookings: [...serverBookings.values()],
+  checkinLogs: checkinAuditLogs.slice(0, 30),
+  paymentLogs: paymentVerificationLogs.slice(0, 30),
+  serverTime: new Date().toISOString(),
+}));
+
+app.get('/api/v1/bookings/events', async (request, reply) => {
+  reply.raw.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+  });
+  reply.raw.write(`event: connected\ndata: ${JSON.stringify({ ok: true, at: new Date().toISOString() })}\n\n`);
+  sseClients.add(reply);
+  request.raw.on('close', () => {
+    sseClients.delete(reply);
+  });
+  return reply;
+});
+
+app.post('/api/v1/checkin/verify-qr', { preHandler: requireRole(['admin', 'owner', 'staff']) }, async (request, reply) => {
+  const { bookingCode, qrToken } = (request.body ?? {}) as { bookingCode?: string; qrToken?: string };
+  const code = (bookingCode ?? '').trim().toUpperCase();
+  const caller = (request as FastifyRequest & { authUser: SessionUser }).authUser;
+  const record = serverBookings.get(code);
+
+  if (!record) {
+    checkinAuditLogs.unshift({
+      id: `chk-${crypto.randomBytes(4).toString('hex')}`,
+      bookingCode: code || 'UNKNOWN',
+      action: 'rejected_attempt',
+      actorName: caller.name,
+      actorRole: caller.role,
+      reason: 'QR Code booking tidak ditemukan',
+      timestamp: new Date().toISOString(),
+    });
+    return reply.status(404).send({ ok: false, error: 'BOOKING_NOT_FOUND', message: `Booking ${code || '(kosong)'} tidak ditemukan.` });
+  }
+
+  if (qrToken && record.qrToken.toUpperCase() !== qrToken.trim().toUpperCase()) {
+    checkinAuditLogs.unshift({
+      id: `chk-${crypto.randomBytes(4).toString('hex')}`,
+      bookingCode: code,
+      action: 'rejected_attempt',
+      actorName: caller.name,
+      actorRole: caller.role,
+      reason: 'Token QR tidak valid / tidak cocok dengan kode booking',
+      timestamp: new Date().toISOString(),
+    });
+    return reply.status(400).send({ ok: false, error: 'INVALID_QR_TOKEN', message: 'Token QR Code tidak valid atau tidak sesuai dengan booking ini.' });
+  }
+
+  if (record.status === 'Cancelled') {
+    return reply.status(409).send({ ok: false, error: 'BOOKING_CANCELLED', message: 'Booking ini telah dibatalkan dan tidak dapat digunakan untuk check-in.' });
+  }
+  if (record.status === 'Checked-in' || record.status === 'In Service' || record.status === 'Completed') {
+    return reply.status(409).send({
+      ok: false,
+      error: 'ALREADY_CHECKED_IN',
+      message: `Booking ${code} sudah check-in (${record.checkedInAt ?? 'tercatat'}). Double check-in dicegah.`,
+      booking: record,
+    });
+  }
+
+  return reply.status(200).send({ ok: true, booking: record });
+});
+
+app.post('/api/v1/checkin/confirm', { preHandler: requireRole(['admin', 'owner']) }, async (request, reply) => {
+  const { bookingCode, qrToken } = (request.body ?? {}) as { bookingCode?: string; qrToken?: string };
+  const code = (bookingCode ?? '').trim().toUpperCase();
+  const caller = (request as FastifyRequest & { authUser: SessionUser }).authUser;
+  const record = serverBookings.get(code);
+
+  if (!record) {
+    return reply.status(404).send({ ok: false, error: 'BOOKING_NOT_FOUND', message: 'Kode booking tidak ditemukan.' });
+  }
+  if (qrToken && record.qrToken.toUpperCase() !== qrToken.trim().toUpperCase()) {
+    return reply.status(400).send({ ok: false, error: 'INVALID_QR_TOKEN', message: 'Token QR tidak valid.' });
+  }
+  if (record.status === 'Cancelled') {
+    return reply.status(409).send({ ok: false, error: 'BOOKING_CANCELLED', message: 'Booking dibatalkan tidak dapat check-in.' });
+  }
+  if (record.status === 'Checked-in' || record.status === 'In Service' || record.status === 'Completed') {
+    return reply.status(409).send({ ok: false, error: 'ALREADY_CHECKED_IN', message: 'QR Code sudah pernah digunakan untuk check-in.' });
+  }
+
+  const nowWib =
+    new Intl.DateTimeFormat('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date()) + ' WIB';
+
+  record.status = 'Checked-in';
+  record.checkedInAt = nowWib;
+  record.checkedInBy = caller.name;
+  record.checkedInByRole = caller.role;
+
+  checkinAuditLogs.unshift({
+    id: `chk-${crypto.randomBytes(4).toString('hex')}`,
+    bookingCode: code,
+    action: 'verified_checkin',
+    actorName: caller.name,
+    actorRole: caller.role,
+    reason: 'Konfirmasi QR Scanner Admin',
+    timestamp: nowWib,
+  });
+
+  broadcastLiveBookingEvent('checkin_confirmed', {
+    bookingCode: code,
+    status: record.status,
+    checkedInAt: nowWib,
+    checkedInBy: caller.name,
+    welcomeMessage: 'Selamat datang, enjoy ur day.',
+  });
+
+  return reply.status(200).send({ ok: true, booking: record, welcomeMessage: 'Selamat datang, enjoy ur day.' });
+});
+
+app.post('/api/v1/checkin/revert', { preHandler: requireRole(['admin', 'owner']) }, async (request, reply) => {
+  const { bookingCode, reason } = (request.body ?? {}) as { bookingCode?: string; reason?: string };
+  const code = (bookingCode ?? '').trim().toUpperCase();
+  const caller = (request as FastifyRequest & { authUser: SessionUser }).authUser;
+  const record = serverBookings.get(code);
+
+  if (!record) return reply.status(404).send({ ok: false, error: 'BOOKING_NOT_FOUND' });
+  if (record.status !== 'Checked-in') {
+    return reply.status(409).send({ ok: false, error: 'NOT_CHECKED_IN', message: 'Hanya booking berstatus Checked-in yang dapat dibatalkan check-in-nya.' });
+  }
+
+  record.status = 'Confirmed';
+  record.checkedInAt = undefined;
+  record.checkedInBy = undefined;
+  record.checkedInByRole = undefined;
+
+  checkinAuditLogs.unshift({
+    id: `chk-${crypto.randomBytes(4).toString('hex')}`,
+    bookingCode: code,
+    action: 'reverted_checkin',
+    actorName: caller.name,
+    actorRole: caller.role,
+    reason: reason || 'Pembatalan check-in terotorisasi',
+    timestamp: new Date().toISOString(),
+  });
+
+  broadcastLiveBookingEvent('checkin_reverted', { bookingCode: code, status: 'Confirmed' });
+  return reply.status(200).send({ ok: true, booking: record });
+});
+
+app.post('/api/v1/payments/verify-manual', { preHandler: requireRole(['admin', 'owner']) }, async (request, reply) => {
+  const { bookingCode, paymentMethod, referenceNo } = (request.body ?? {}) as {
+    bookingCode?: string;
+    paymentMethod?: string;
+    referenceNo?: string;
+  };
+  const code = (bookingCode ?? '').trim().toUpperCase();
+  const caller = (request as FastifyRequest & { authUser: SessionUser }).authUser;
+  const record = serverBookings.get(code);
+  if (!record) return reply.status(404).send({ ok: false, error: 'BOOKING_NOT_FOUND' });
+
+  const nowWib =
+    new Intl.DateTimeFormat('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date()) + ' WIB';
+
+  const ref = referenceNo?.trim() || `POS-VER-${Date.now().toString().slice(-6)}`;
+  record.paymentStatus = 'Paid';
+  record.paymentVerified = true;
+  record.paymentVerificationStatus = 'verified';
+  record.paymentReferenceNo = ref;
+  record.paymentVerifiedAt = nowWib;
+  record.paymentVerifiedBy = `${caller.name} (${paymentMethod || 'POS'})`;
+
+  paymentVerificationLogs.unshift({
+    id: `pay-${crypto.randomBytes(4).toString('hex')}`,
+    bookingCode: code,
+    referenceNo: ref,
+    verifiedBy: caller.name,
+    verifiedVia: 'admin_cash_verification',
+    verifiedAt: nowWib,
+  });
+
+  broadcastLiveBookingEvent('payment_verified', {
+    bookingCode: code,
+    paymentVerified: true,
+    paymentReferenceNo: ref,
+    paymentVerifiedAt: nowWib,
+    paymentVerifiedBy: record.paymentVerifiedBy,
+  });
+
+  return reply.status(200).send({ ok: true, booking: record });
 });
 
 if (process.env.NODE_ENV !== 'test') {

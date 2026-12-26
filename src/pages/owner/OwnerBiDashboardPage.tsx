@@ -32,6 +32,7 @@ export function OwnerBiDashboardPage() {
 
   const [categoryFilter, setCategoryFilter] = useState('Semua Kategori');
   const [paymentFilter, setPaymentFilter] = useState('Semua Pembayaran');
+  const [pdfReportTitle, setPdfReportTitle] = useState('Laporan Keuangan & Kinerja Operasional');
   const [excelKind, setExcelKind] = useState<ExcelReportKind>('lengkap');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -59,6 +60,7 @@ export function OwnerBiDashboardPage() {
   const marginPct = Math.round((operatingProfit / Math.max(1, netRevenue)) * 1000) / 10;
 
   const pdfPayload = {
+    reportTitle: pdfReportTitle,
     brandName: settings.brandName,
     address: settings.address,
     periodLabel: '1–26 Desember 2026',
@@ -138,6 +140,17 @@ export function OwnerBiDashboardPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Jenis dokumen PDF Owner"
+            value={pdfReportTitle}
+            onChange={(e) => setPdfReportTitle(e.target.value)}
+            className="min-h-[36px] rounded-xl border border-[#E8DFD7] bg-[#FBF9F7] px-3 text-xs"
+          >
+            <option value="Laporan Keuangan & Kinerja Operasional">PDF: Laporan Keuangan &amp; Operasional</option>
+            <option value="Laporan Transaksi & Pengeluaran Salon">PDF: Laporan Transaksi &amp; Pengeluaran</option>
+            <option value="Laporan Kinerja Staf & Evaluasi Layanan">PDF: Laporan Kinerja Staf</option>
+            <option value="Laporan Bisnis & Persetujuan Administrasi">PDF: Laporan Bisnis &amp; Administrasi</option>
+          </select>
           <select
             aria-label="Filter kategori layanan"
             value={categoryFilter}

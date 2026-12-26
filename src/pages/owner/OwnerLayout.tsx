@@ -3,6 +3,7 @@ import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Award, BarChart3, Flower2, LogOut, ShieldCheck, UserCog } from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
 import { useAuth } from '../../store/AuthContext';
+import { DemoModeBanner } from '../../components/auth/DemoModeBanner';
 
 export function OwnerLayout({ children }: { children: React.ReactNode }) {
   const { settings, approvals } = useBeautyFlow();
@@ -22,7 +23,9 @@ export function OwnerLayout({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="font-operational flex min-h-dvh flex-col bg-[#FAF7F4] text-[#463735] lg:flex-row">
+    <div className="font-operational flex min-h-dvh flex-col bg-[#FAF7F4] text-[#463735]">
+      <DemoModeBanner />
+      <div className="flex flex-1 flex-col lg:flex-row">
       <aside className="flex w-full flex-col border-b border-[#E8DFD7] bg-[#F5EFE9] px-3.5 py-4 lg:w-60 lg:shrink-0 lg:border-r lg:border-b-0">
         <div className="flex items-center justify-between border-b border-[#E8DFD7] px-2 pb-4">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -103,6 +106,7 @@ export function OwnerLayout({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">{children}</div>
+      </div>
     </div>
   );
 }
