@@ -1,0 +1,116 @@
+@import "tailwindcss";
+
+@theme {
+  --color-rose-primary: #B97883;
+  --color-rose-hover: #A46570;
+  --color-rose-soft: #F7ECEE;
+  --color-rose-border: #E8C9CE;
+  --color-blush: #E8C9C9;
+  --color-ivory: #F8F4EF;
+  --color-cream: #EFE6DC;
+  --color-champagne: #C9AE83;
+  --color-champagne-soft: #FBF5EA;
+  --color-cocoa: #463735;
+  --color-cocoa-muted: #7C6B68;
+  --color-hairline: #E8DFD7;
+  --font-serif: "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  --font-sans: "DM Sans", "Inter", system-ui, -apple-system, sans-serif;
+  --font-ui: "Inter", "DM Sans", system-ui, -apple-system, sans-serif;
+}
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--color-ivory);
+  color: var(--color-cocoa);
+  overflow-x: hidden;
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+}
+
+.font-operational {
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Focus visibility (WCAG 2.2 AA) */
+:focus-visible {
+  outline: 2.5px solid #B97883;
+  outline-offset: 2px;
+}
+
+/* Native <dialog> modal scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+  max-height: calc(100dvh - 2rem);
+  max-width: calc(100vw - 2rem);
+}
+
+dialog::backdrop {
+  background: rgba(70, 55, 53, 0.42);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+dialog:not([open]) {
+  display: none;
+}
+
+/* Non-intrusive form validation feedback only after user interaction */
+input:user-invalid,
+textarea:user-invalid,
+select:user-invalid {
+  border-color: #A83A4A;
+}
+
+/* Responsive accessible table wrapper */
+.table-scroll-region {
+  overflow-x: auto;
+  max-inline-size: 100%;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Opt-in gentle motion for hero editorial artwork (respects prefers-reduced-motion) */
+@keyframes heroGentleFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.hero-motion-active {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: heroGentleFloat 6s ease-in-out infinite;
+    will-change: transform;
+  }
+}
+
+/* Skeleton shimmer */
+@keyframes shimmerSlide {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton {
+  background: linear-gradient(90deg, #EFE6DC 25%, #F8F4EF 50%, #EFE6DC 75%);
+  background-size: 200% 100%;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: shimmerSlide 1.5s infinite linear;
+  }
+}

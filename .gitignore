@@ -1,0 +1,36 @@
+# Dependencies & build
+node_modules/
+dist/
+dist-ssr/
+.vercel/
+coverage/
+*.local
+
+# Environment & credentials (NEVER commit secrets or API keys)
+.env
+.env.*
+.env.example
+*.key
+*.pem
+*.p12
+*.crt
+*secret*
+*credential*
+
+# Internal documentation, PRD, and agent/workflow directories
+*.prd.md
+*PRD*.md
+docs/
+workflows/
+.agent/
+.gemini/
+.claude/
+.cursor/
+.vscode/
+.idea/
+
+# Logs & OS artifacts
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

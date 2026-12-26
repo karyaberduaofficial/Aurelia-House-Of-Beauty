@@ -1,0 +1,18 @@
+{
+  "repository": "karyaberduaofficial/Aurelia-House-Of-Beauty",
+  "organization": "Karya Berdua Official",
+  "contributors": [
+    {
+      "github": "AdamZuhruf",
+      "profileUrl": "https://github.com/AdamZuhruf",
+      "role": "Core Contributor",
+      "status": "committed"
+    },
+    {
+      "github": "HkangYochanan",
+      "profileUrl": "https://github.com/HkangYochanan",
+      "role": "Core Contributor",
+      "status": "invited-ready-to-commit"
+    }
+  ]
+}
