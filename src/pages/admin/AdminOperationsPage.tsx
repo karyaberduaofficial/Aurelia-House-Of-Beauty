@@ -1,24 +1,31 @@
 import React, { useState } from 'react';
-import { QrCode, Plus, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { QrCode, Plus, AlertTriangle, CheckCircle2, FileSpreadsheet, Receipt } from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
 import { bookingStatusTone, StatusBadge } from '../../components/ui/StatusBadge';
 import { ModalDialog } from '../../components/ui/ModalDialog';
+import { InvoiceModal } from '../../components/ui/InvoiceModal';
+import { downloadExcelReport } from '../../utils/excelExport';
 
 export function AdminOperationsPage() {
   const {
+    settings,
     bookings,
+    transactions,
     services,
     staff,
+    memberDirectory,
     qaList,
     inventory,
     createBooking,
     updateBookingStatus,
     assignStaffToBooking,
+    buildInvoiceForBooking,
     notify,
   } = useBeautyFlow();
 
   const [walkInOpen, setWalkInOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
+  const [invoiceBookingId, setInvoiceBookingId] = useState<string | null>(null);
   const [qrCodeInput, setQrCodeInput] = useState('BF-2026-0842');
   const [walkName, setWalkName] = useState('');
   const [walkPhone, setWalkPhone] = useState('');
@@ -81,8 +88,26 @@ export function AdminOperationsPage() {
             Sabtu, 26 Des 2026 · Asia/Jakarta (WIB) · Booking online &amp; walk-in dalam satu kalender anti-bentrok
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <StatusBadge tone="green">Operasional Aktif · WIB</StatusBadge>
+          <button
+            type="button"
+            onClick={async () => {
+              await downloadExcelReport('booking', {
+                brandName: settings.brandName,
+                address: settings.address,
+                bookings,
+                transactions,
+                staff,
+                members: memberDirectory,
+                services,
+              });
+              notify('success', 'Laporan Booking Excel (.xlsx) berhasil diunduh.');
+            }}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#E8DFD7] bg-white px-3 text-xs font-semibold text-[#2F7D57] hover:bg-[#ECF6F0]"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" /> Export Excel
+          </button>
           <button
             type="button"
             onClick={() => setQrOpen(true)}
@@ -209,33 +234,43 @@ export function AdminOperationsPage() {
                           <StatusBadge tone={bookingStatusTone(bk.status)}>{bk.status}</StatusBadge>
                         </td>
                         <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                          {bk.status === 'Confirmed' && (
+                          <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => updateBookingStatus(bk.id, 'Checked-in')}
-                              className="rounded-lg border border-[#E8DFD7] bg-white px-2.5 py-1 text-[11px] font-semibold hover:bg-[#FAF7F4]"
+                              onClick={() => setInvoiceBookingId(bk.id)}
+                              title="Lihat & Cetak Invoice"
+                              className="rounded-lg border border-[#E8DFD7] bg-white px-2 py-1 text-[11px] font-semibold text-[#463735] hover:bg-[#F7ECEE]"
                             >
-                              Check-in
+                              <Receipt className="inline h-3 w-3 text-[#B97883]" /> Invoice
                             </button>
-                          )}
-                          {bk.status === 'Checked-in' && (
-                            <button
-                              type="button"
-                              onClick={() => updateBookingStatus(bk.id, 'In Service')}
-                              className="rounded-lg bg-[#B97883] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#A46570]"
-                            >
-                              Mulai Layanan
-                            </button>
-                          )}
-                          {bk.status === 'In Service' && (
-                            <button
-                              type="button"
-                              onClick={() => updateBookingStatus(bk.id, 'Completed')}
-                              className="rounded-lg bg-[#2F7D57] px-2.5 py-1 text-[11px] font-semibold text-white"
-                            >
-                              Selesaikan
-                            </button>
-                          )}
+                            {bk.status === 'Confirmed' && (
+                              <button
+                                type="button"
+                                onClick={() => updateBookingStatus(bk.id, 'Checked-in')}
+                                className="rounded-lg border border-[#E8DFD7] bg-white px-2.5 py-1 text-[11px] font-semibold hover:bg-[#FAF7F4]"
+                              >
+                                Check-in
+                              </button>
+                            )}
+                            {bk.status === 'Checked-in' && (
+                              <button
+                                type="button"
+                                onClick={() => updateBookingStatus(bk.id, 'In Service')}
+                                className="rounded-lg bg-[#B97883] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#A46570]"
+                              >
+                                Mulai Layanan
+                              </button>
+                            )}
+                            {bk.status === 'In Service' && (
+                              <button
+                                type="button"
+                                onClick={() => updateBookingStatus(bk.id, 'Completed')}
+                                className="rounded-lg bg-[#2F7D57] px-2.5 py-1 text-[11px] font-semibold text-white"
+                              >
+                                Selesaikan
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -440,6 +475,13 @@ export function AdminOperationsPage() {
           </button>
         </form>
       </ModalDialog>
+
+      <InvoiceModal
+        open={Boolean(invoiceBookingId)}
+        onClose={() => setInvoiceBookingId(null)}
+        booking={invoiceBookingId ? bookings.find((b) => b.id === invoiceBookingId) ?? null : null}
+        invoice={invoiceBookingId ? buildInvoiceForBooking(invoiceBookingId) : null}
+      />
     </>
   );
 }

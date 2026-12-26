@@ -485,10 +485,9 @@ export function OwnerGovernancePage() {
             </div>
 
             <div className="flex flex-wrap gap-1.5">
-              <span className="rounded-lg border border-[#E8DFD7] bg-[#FBF5EA] px-2.5 py-1 font-semibold">Bronze (0 pt)</span>
-              <span className="rounded-lg border border-[#E8DFD7] bg-[#FAF7F4] px-2.5 py-1 font-semibold">Silver (500 pt)</span>
-              <span className="rounded-lg border border-[#E9D9BD] bg-[#FBF5EA] px-2.5 py-1 font-semibold">Gold (1.200 pt)</span>
-              <span className="rounded-lg border border-[#E8C9CE] bg-[#F7ECEE] px-2.5 py-1 font-semibold">Platinum (2.000 pt)</span>
+              <span className="rounded-lg border border-[#E8DFD7] bg-[#FBF5EA] px-2.5 py-1 font-semibold">Bronze (Rp0–Rp999.999)</span>
+              <span className="rounded-lg border border-[#E8DFD7] bg-[#FAF7F4] px-2.5 py-1 font-semibold">Silver (Rp1 jt–Rp2,99 jt)</span>
+              <span className="rounded-lg border border-[#E9D9BD] bg-[#F7ECEE] px-2.5 py-1 font-semibold">Gold (Mulai Rp3 jt)</span>
             </div>
 
             <button

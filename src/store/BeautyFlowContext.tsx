@@ -7,8 +7,13 @@ import {
   INITIAL_GOLIVE_CHECKS,
   INITIAL_INVENTORY,
   INITIAL_LOYALTY,
+  INITIAL_LOYALTY_REWARDS,
+  INITIAL_MEMBER_DIRECTORY,
+  INITIAL_MEMBERSHIP_CONFIG,
+  INITIAL_POINT_LEDGER,
   INITIAL_POS_ORDERS,
   INITIAL_QA,
+  INITIAL_REDEEMED_VOUCHERS,
   INITIAL_REVIEWS,
   INITIAL_ROOMS,
   INITIAL_SERVICES,
@@ -29,14 +34,21 @@ import type {
   ExpenseRecord,
   GoLiveCheckItem,
   GoLiveStatus,
+  GoogleIntegrationStatusState,
   InventoryProduct,
+  InvoiceRecord,
   LoyaltyAccount,
+  LoyaltyRewardItem,
+  MembershipProgramConfig,
+  MembershipTierKey,
   OwnerApprovalItem,
+  PointLedgerEntry,
   PosOrderItem,
   PurchaseOrder,
   QaConversation,
   QaMessage,
   QaStatus,
+  RedeemedVoucherRecord,
   ReviewItem,
   RoomFacility,
   ServiceItem,
@@ -121,7 +133,27 @@ interface BeautyFlowContextValue {
   adjustStock: (productId: string, delta: number, reason: string) => { ok: boolean; pendingOwnerApproval?: boolean; error?: string };
   transactions: TransactionRecord[];
   loyalty: LoyaltyAccount;
+  memberDirectory: LoyaltyAccount[];
+  membershipConfig: MembershipProgramConfig;
+  updateMembershipConfig: (next: MembershipProgramConfig) => void;
+  rewards: LoyaltyRewardItem[];
+  saveReward: (reward: LoyaltyRewardItem) => void;
+  toggleRewardActive: (rewardId: string) => void;
+  pointLedger: PointLedgerEntry[];
+  redeemedVouchers: RedeemedVoucherRecord[];
+  redeemReward: (rewardId: string) => Promise<{ ok: boolean; voucher?: RedeemedVoucherRecord; error?: string }>;
   vouchers: VoucherItem[];
+  buildInvoiceForBooking: (bookingId: string) => InvoiceRecord | null;
+  googleStatus: GoogleIntegrationStatusState;
+  refreshGoogleStatus: () => Promise<void>;
+  syncBookingCalendar: (bookingId: string, action?: 'upsert' | 'cancel') => Promise<{ ok: boolean; message: string }>;
+  archiveDocumentToDrive: (
+    folderCategory: 'invoices' | 'pdf_reports' | 'excel_reports' | 'administration' | 'staff_training' | 'operations',
+    fileName: string,
+    mimeType: string,
+    base64Content: string
+  ) => Promise<{ ok: boolean; message: string }>;
+  sendInvoiceByEmail: (bookingCode: string, toEmail: string, summaryText: string) => Promise<{ ok: boolean; message: string }>;
   reviews: ReviewItem[];
   submitReview: (bookingId: string, rating: number, tags: string[], comment: string) => { ok: boolean; error?: string };
   expenses: ExpenseRecord[];
@@ -141,6 +173,37 @@ interface BeautyFlowContextValue {
 const GOLIVE_STORAGE_KEY = 'aurelia_golive_checks_v2';
 const QA_STORAGE_KEY = 'aurelia_qa_threads_v2';
 const BOOKINGS_STORAGE_KEY = 'aurelia_bookings_v2';
+const MEMBERSHIP_CFG_KEY = 'aurelia_membership_cfg_v3';
+const REWARDS_KEY = 'aurelia_rewards_v3';
+const LOYALTY_ACCT_KEY = 'aurelia_loyalty_acct_v3';
+const POINT_LEDGER_KEY = 'aurelia_point_ledger_v3';
+const REDEEMED_VOUCHERS_KEY = 'aurelia_redeemed_vouchers_v3';
+
+const DEFAULT_GOOGLE_STATUS: GoogleIntegrationStatusState = {
+  configured: false,
+  missingEnv: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REDIRECT_URI', 'GOOGLE_TOKEN_ENCRYPTION_KEY'],
+  connected: false,
+  status: 'not_configured',
+  connectedEmail: null,
+  scopes: [],
+  lastSyncAt: null,
+  lastError: null,
+  driveFolders: [
+    { key: 'invoices', name: '01_Invoices_Pelanggan', visibility: 'private_owner_admin', remoteFolderId: null },
+    { key: 'pdf_reports', name: '02_Arsip_Laporan_PDF', visibility: 'private_owner_admin', remoteFolderId: null },
+    { key: 'excel_reports', name: '03_Arsip_Laporan_Excel', visibility: 'private_owner_admin', remoteFolderId: null },
+    { key: 'administration', name: '04_Dokumen_Administrasi', visibility: 'private_owner_admin', remoteFolderId: null },
+    { key: 'staff_training', name: '05_Dokumen_Pelatihan_Staf', visibility: 'private_owner_admin_staff', remoteFolderId: null },
+    { key: 'operations', name: '06_Pendukung_Operasional', visibility: 'private_owner_admin', remoteFolderId: null },
+  ],
+  syncedEventCount: 0,
+};
+
+function computeTierForSpend(totalSpendIdr: number, cfg: MembershipProgramConfig): MembershipTierKey {
+  const sorted = [...cfg.tiers].sort((a, b) => b.minSpendIdr - a.minSpendIdr);
+  const matched = sorted.find((t) => totalSpendIdr >= t.minSpendIdr);
+  return matched?.key ?? 'Bronze';
+}
 
 const BeautyFlowContext = createContext<BeautyFlowContextValue | null>(null);
 
@@ -268,8 +331,44 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(INITIAL_POS_ORDERS);
   const [stockMovements, setStockMovements] = useState<StockMovement[]>(INITIAL_STOCK_MOVEMENTS);
   const [transactions, setTransactions] = useState<TransactionRecord[]>(INITIAL_TRANSACTIONS);
-  const [loyalty, setLoyalty] = useState<LoyaltyAccount>(INITIAL_LOYALTY);
-  const [vouchers] = useState<VoucherItem[]>(INITIAL_VOUCHERS);
+  const [membershipConfig, setMembershipConfig] = useState<MembershipProgramConfig>(() =>
+    loadPersisted(MEMBERSHIP_CFG_KEY, INITIAL_MEMBERSHIP_CONFIG)
+  );
+  const [rewards, setRewards] = useState<LoyaltyRewardItem[]>(() =>
+    loadPersisted(REWARDS_KEY, INITIAL_LOYALTY_REWARDS)
+  );
+  const [loyalty, setLoyalty] = useState<LoyaltyAccount>(() =>
+    loadPersisted(LOYALTY_ACCT_KEY, INITIAL_LOYALTY)
+  );
+  const [pointLedger, setPointLedger] = useState<PointLedgerEntry[]>(() =>
+    loadPersisted(POINT_LEDGER_KEY, INITIAL_POINT_LEDGER)
+  );
+  const [redeemedVouchers, setRedeemedVouchers] = useState<RedeemedVoucherRecord[]>(() =>
+    loadPersisted(REDEEMED_VOUCHERS_KEY, INITIAL_REDEEMED_VOUCHERS)
+  );
+  const [baseVouchers] = useState<VoucherItem[]>(INITIAL_VOUCHERS);
+  const [googleStatus, setGoogleStatus] = useState<GoogleIntegrationStatusState>(DEFAULT_GOOGLE_STATUS);
+  const redeemInFlightRef = useRef<Set<string>>(new Set());
+
+  const vouchers = useMemo<VoucherItem[]>(() => {
+    const redeemedMapped: VoucherItem[] = redeemedVouchers
+      .filter((rv) => rv.status === 'active')
+      .map((rv) => ({
+        code: rv.voucherCode,
+        title: `Reward: ${rv.rewardTitle}`,
+        type: rv.rewardType === 'discount_percent' ? 'percent' : 'nominal',
+        value: rv.valueAmount,
+        minTransaction: rv.rewardType === 'bonus_service' ? 0 : 100000,
+        validUntil: rv.expiresAt,
+        applicableCategory: 'Semua Kategori',
+        quotaRemaining: 1,
+      }));
+    return [...redeemedMapped, ...baseVouchers];
+  }, [redeemedVouchers, baseVouchers]);
+
+  const memberDirectory = useMemo<LoyaltyAccount[]>(() => {
+    return INITIAL_MEMBER_DIRECTORY.map((m) => (m.customerId === loyalty.customerId ? loyalty : m));
+  }, [loyalty]);
   const [reviews, setReviews] = useState<ReviewItem[]>(INITIAL_REVIEWS);
   const [expenses, setExpenses] = useState<ExpenseRecord[]>(INITIAL_EXPENSES);
   const [approvals, setApprovals] = useState<OwnerApprovalItem[]>(INITIAL_APPROVALS);
@@ -318,6 +417,36 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       // ignore quota errors
     }
   }, [qaList]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(MEMBERSHIP_CFG_KEY, JSON.stringify(membershipConfig));
+      localStorage.setItem(REWARDS_KEY, JSON.stringify(rewards));
+      localStorage.setItem(LOYALTY_ACCT_KEY, JSON.stringify(loyalty));
+      localStorage.setItem(POINT_LEDGER_KEY, JSON.stringify(pointLedger));
+      localStorage.setItem(REDEEMED_VOUCHERS_KEY, JSON.stringify(redeemedVouchers));
+    } catch {
+      // ignore quota errors
+    }
+  }, [membershipConfig, rewards, loyalty, pointLedger, redeemedVouchers]);
+
+  const refreshGoogleStatus = async () => {
+    try {
+      const res = await fetch('/api/v1/integrations/google/status', { credentials: 'include' });
+      if (res.ok) {
+        const data = (await res.json()) as GoogleIntegrationStatusState;
+        setGoogleStatus(data);
+      }
+    } catch {
+      // Keep honest unconfigured state when static frontend runs without API server
+    }
+  };
+
+  useEffect(() => {
+    if (role === 'owner' || role === 'admin' || role === 'staff') {
+      void refreshGoogleStatus();
+    }
+  }, [role]);
 
   // Cross-tab real-time chat sync (Customer tab <-> Admin/Staff tab)
   useEffect(() => {
@@ -593,9 +722,67 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
 
     if (newStatus === 'Completed') {
       deductBomOnce(target);
-      if (!target.pointsCredited && target.customerId === 'cus-rina') {
-        const earned = Math.floor(target.totalAmount / 10000) * 5;
-        setLoyalty((prev) => ({ ...prev, points: prev.points + earned }));
+      const earnKey = `earn-${target.bookingCode}`;
+      const alreadyLogged = pointLedger.some((e) => e.idempotencyKey === earnKey);
+      if (!target.pointsCredited && !alreadyLogged && target.customerId === loyalty.customerId) {
+        const currentTierRule = membershipConfig.tiers.find((t) => t.key === loyalty.tier);
+        const bonusMult = 1 + (currentTierRule?.bonusPointPercent ?? 0) / 100;
+        const basePts = Math.floor(target.totalAmount / Math.max(1, membershipConfig.pointBaseAmountIdr)) * membershipConfig.pointsPerBase;
+        const earned = Math.max(1, Math.round(basePts * bonusMult));
+        const nextSpend = loyalty.totalSpendIdr + target.totalAmount;
+        const nextTier = computeTierForSpend(nextSpend, membershipConfig);
+        const upgraded = nextTier !== loyalty.tier;
+
+        setLoyalty((prev) => ({
+          ...prev,
+          totalSpendIdr: nextSpend,
+          points: prev.points + earned,
+          totalPointsEarned: prev.totalPointsEarned + earned,
+          tier: nextTier,
+        }));
+        setPointLedger((prev) => [
+          {
+            id: createIdempotencyKey('pt'),
+            idempotencyKey: earnKey,
+            customerId: loyalty.customerId,
+            entryType: 'earned',
+            pointsDelta: earned,
+            referenceCode: target.bookingCode,
+            description: `Perolehan point treatment ${target.bookingCode} (${loyalty.tier}${currentTierRule?.bonusPointPercent ? ` +${currentTierRule.bonusPointPercent}%` : ''})`,
+            createdAt: formatTimeNowWib(),
+          },
+          ...prev,
+        ]);
+        if (upgraded) {
+          notify('success', `Selamat! Membership naik ke tingkat ${nextTier} dan +${earned} point ditambahkan!`);
+        }
+      }
+    }
+
+    if ((newStatus === 'Refunded' || newStatus === 'Cancelled') && membershipConfig.reversePointsOnRefund && target.pointsCredited) {
+      const revKey = `reverse-${target.bookingCode}`;
+      if (!pointLedger.some((e) => e.idempotencyKey === revKey) && target.customerId === loyalty.customerId) {
+        const earnedEntry = pointLedger.find((e) => e.idempotencyKey === `earn-${target.bookingCode}`);
+        const toReverse = earnedEntry?.pointsDelta ?? 0;
+        if (toReverse > 0) {
+          setLoyalty((prev) => ({
+            ...prev,
+            points: Math.max(0, prev.points - toReverse),
+          }));
+          setPointLedger((prev) => [
+            {
+              id: createIdempotencyKey('pt'),
+              idempotencyKey: revKey,
+              customerId: loyalty.customerId,
+              entryType: 'reversed',
+              pointsDelta: -toReverse,
+              referenceCode: target.bookingCode,
+              description: `Penyesuaian/pembatalan point untuk ${target.bookingCode}`,
+              createdAt: formatTimeNowWib(),
+            },
+            ...prev,
+          ]);
+        }
       }
     }
 
@@ -1221,6 +1408,246 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
     notify('success', `Status checklist diperbarui menjadi "${labelMap[status]}" dan tersimpan.`);
   };
 
+  const updateMembershipConfig = (next: MembershipProgramConfig) => {
+    if (role !== 'owner') {
+      notify('error', 'Hanya Owner yang berwenang mengubah aturan membership & loyalty.');
+      return;
+    }
+    setMembershipConfig(next);
+    setLoyalty((prev) => ({ ...prev, tier: computeTierForSpend(prev.totalSpendIdr, next) }));
+    appendAudit('MEMBERSHIP_CONFIG_UPDATED', 'MembershipConfig', `Evaluasi: ${next.evaluationPeriod}, Rp${next.pointBaseAmountIdr}/pt`);
+    notify('success', 'Konfigurasi membership Bronze, Silver & Gold berhasil disimpan.');
+  };
+
+  const saveReward = (reward: LoyaltyRewardItem) => {
+    if (role !== 'owner') {
+      notify('error', 'Hanya Owner yang berwenang mengelola katalog reward.');
+      return;
+    }
+    setRewards((prev) => {
+      const exists = prev.some((r) => r.id === reward.id);
+      return exists ? prev.map((r) => (r.id === reward.id ? reward : r)) : [reward, ...prev];
+    });
+    appendAudit('LOYALTY_REWARD_SAVED', reward.id, `${reward.title} (${reward.pointsRequired} pt)`);
+    notify('success', `Reward "${reward.title}" berhasil disimpan.`);
+  };
+
+  const toggleRewardActive = (rewardId: string) => {
+    if (role !== 'owner') return;
+    setRewards((prev) => prev.map((r) => (r.id === rewardId ? { ...r, active: !r.active } : r)));
+  };
+
+  const redeemReward = async (rewardId: string) => {
+    if (redeemInFlightRef.current.has(rewardId)) {
+      return { ok: false, error: 'Penukaran sedang diproses...' };
+    }
+    const reward = rewards.find((r) => r.id === rewardId && r.active);
+    if (!reward) return { ok: false, error: 'Reward tidak tersedia.' };
+    if (loyalty.points < reward.pointsRequired) {
+      return { ok: false, error: `Saldo point tidak mencukupi (butuh ${reward.pointsRequired} pt, saldo Anda ${loyalty.points} pt).` };
+    }
+    const usedCount = redeemedVouchers.filter((v) => v.rewardId === reward.id).length;
+    if (usedCount >= reward.maxUsagePerMember) {
+      return { ok: false, error: `Batas penukaran reward ini (${reward.maxUsagePerMember}x) telah tercapai.` };
+    }
+
+    redeemInFlightRef.current.add(rewardId);
+    try {
+      const idempotencyKey = createIdempotencyKey(`redeem-${rewardId}`);
+      let voucherCode = `RWD-${Math.random().toString(36).slice(2, 6).toUpperCase()}-${Date.now().toString().slice(-3)}`;
+
+      try {
+        const res = await fetch('/api/v1/loyalty/redeem', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            idempotencyKey,
+            rewardTitle: reward.title,
+            pointsRequired: reward.pointsRequired,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.voucherCode) voucherCode = data.voucherCode;
+        }
+      } catch {
+        // Standalone mode fallback
+      }
+
+      const expDate = new Date(Date.now() + reward.validityDays * 86_400_000);
+      const expiresAt = expDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+      const issued: RedeemedVoucherRecord = {
+        id: createIdempotencyKey('rv'),
+        voucherCode,
+        rewardId: reward.id,
+        rewardTitle: reward.title,
+        rewardType: reward.rewardType,
+        valueAmount: reward.valueAmount,
+        pointsSpent: reward.pointsRequired,
+        status: 'active',
+        issuedAt: formatTimeNowWib(),
+        expiresAt,
+      };
+
+      setLoyalty((prev) => ({
+        ...prev,
+        points: Math.max(0, prev.points - reward.pointsRequired),
+        totalPointsUsed: prev.totalPointsUsed + reward.pointsRequired,
+      }));
+      setRedeemedVouchers((prev) => [issued, ...prev]);
+      setPointLedger((prev) => [
+        {
+          id: createIdempotencyKey('pt'),
+          idempotencyKey,
+          customerId: loyalty.customerId,
+          entryType: 'redeemed',
+          pointsDelta: -reward.pointsRequired,
+          referenceCode: voucherCode,
+          description: `Penukaran reward: ${reward.title} (Voucher ${voucherCode})`,
+          createdAt: formatTimeNowWib(),
+          expiresAt,
+        },
+        ...prev,
+      ]);
+      appendAudit('LOYALTY_REDEEMED', voucherCode, `${reward.title} (-${reward.pointsRequired} pt)`);
+      notify('success', `Reward berhasil ditukarkan! Kode voucher: ${voucherCode}`);
+      return { ok: true, voucher: issued };
+    } finally {
+      redeemInFlightRef.current.delete(rewardId);
+    }
+  };
+
+  const buildInvoiceForBooking = (bookingId: string): InvoiceRecord | null => {
+    const bk = bookings.find((b) => b.id === bookingId || b.bookingCode === bookingId);
+    if (!bk) return null;
+    const itemRows = bk.serviceIds.map((id) => {
+      const svc = services.find((s) => s.id === id);
+      return { name: svc?.name ?? id, duration: svc?.durationMinutes ?? 60, price: svc?.price ?? 0 };
+    });
+    const compactDate = bk.date.replace(/-/g, '');
+    const suffix = bk.bookingCode.split('-').pop() ?? '0001';
+    return {
+      invoiceNo: `INV-${compactDate}-${suffix}`,
+      bookingCode: bk.bookingCode,
+      issuedAt: formatTimeNowWib(),
+      customerName: bk.customerName,
+      customerPhone: bk.customerPhone,
+      customerEmail: user?.email,
+      assignedStaffName: bk.assignedStaffName,
+      roomName: bk.roomName,
+      date: bk.date,
+      startTime: bk.startTime,
+      totalDurationMinutes: bk.totalDurationMinutes,
+      items: itemRows,
+      subtotal: bk.subtotal,
+      discountAmount: Math.max(0, bk.discountAmount - bk.pointsUsed * 100),
+      pointsUsed: bk.pointsUsed,
+      pointsValueIdr: bk.pointsUsed * 100,
+      totalAmount: bk.totalAmount,
+      depositPaid: bk.depositPaid,
+      paymentMethod: bk.paymentMethod,
+      paymentStatus: bk.paymentStatus,
+    };
+  };
+
+  const syncBookingCalendar = async (bookingId: string, action: 'upsert' | 'cancel' = 'upsert') => {
+    const bk = bookings.find((b) => b.id === bookingId);
+    if (!bk) return { ok: false, message: 'Data booking tidak ditemukan.' };
+    const svcSummary = bk.serviceIds.map((id) => services.find((s) => s.id === id)?.name ?? id).join(' + ');
+    try {
+      const res = await fetch('/api/v1/integrations/google/calendar/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          bookingCode: bk.bookingCode,
+          serviceSummary: svcSummary,
+          date: bk.date,
+          startTime: bk.startTime,
+          durationMinutes: bk.totalDurationMinutes,
+          action,
+          assignedStaffName: bk.assignedStaffName,
+          roomName: bk.roomName,
+        }),
+      });
+      if (res.status !== 404 && res.status !== 502) {
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          await refreshGoogleStatus();
+          notify('success', `Jadwal ${bk.bookingCode} berhasil disinkronkan ke Google Calendar.`);
+          return { ok: true, message: 'Sinkronisasi Google Calendar berhasil.' };
+        }
+        const msg = data.message ?? 'Integrasi Google Calendar belum terhubung di backend.';
+        notify('warning', msg);
+        return { ok: false, message: msg };
+      }
+    } catch {
+      // Standalone mode
+    }
+    const msg =
+      'Sinkronisasi otomatis Google Calendar API memerlukan backend aktif & kredensial Google OAuth 2.0. Gunakan tombol "Tambah ke Google Calendar" untuk menyimpan ke kalender pribadi Anda.';
+    notify('info', msg);
+    return { ok: false, message: msg };
+  };
+
+  const archiveDocumentToDrive = async (
+    folderCategory: 'invoices' | 'pdf_reports' | 'excel_reports' | 'administration' | 'staff_training' | 'operations',
+    fileName: string,
+    mimeType: string,
+    base64Content: string
+  ) => {
+    try {
+      const res = await fetch('/api/v1/integrations/google/drive/archive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ folderCategory, fileName, mimeType, base64Content }),
+      });
+      if (res.status !== 404 && res.status !== 502) {
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          notify('success', `Dokumen ${fileName} berhasil diarsipkan ke folder privat Google Drive.`);
+          return { ok: true, message: 'Berhasil diarsipkan ke Google Drive.' };
+        }
+        const msg = data.message ?? 'Arsip Google Drive gagal: koneksi OAuth belum aktif.';
+        notify('warning', msg);
+        return { ok: false, message: msg };
+      }
+    } catch {
+      // Standalone mode
+    }
+    const msg = 'Arsip otomatis ke Google Drive memerlukan koneksi backend & kredensial Google OAuth 2.0 yang terkonfigurasi.';
+    notify('warning', msg);
+    return { ok: false, message: msg };
+  };
+
+  const sendInvoiceByEmail = async (bookingCode: string, toEmail: string, summaryText: string) => {
+    try {
+      const res = await fetch(`/api/v1/invoices/${encodeURIComponent(bookingCode)}/email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ toEmail, summaryText }),
+      });
+      if (res.status !== 404 && res.status !== 502) {
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          notify('success', `Invoice ${bookingCode} berhasil dikirim ke ${toEmail} melalui Gmail API.`);
+          return { ok: true, message: 'Email invoice terkirim.' };
+        }
+        const msg = data.message ?? 'Pengiriman email memerlukan koneksi Gmail OAuth 2.0 aktif.';
+        notify('warning', msg);
+        return { ok: false, message: msg };
+      }
+    } catch {
+      // Standalone mode
+    }
+    const msg = 'Integrasi Gmail OAuth 2.0 belum terhubung di server. Unduh PDF atau bagikan via WhatsApp sementara waktu.';
+    notify('warning', msg);
+    return { ok: false, message: msg };
+  };
+
   const enablePushNotifications = () => {
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
       Notification.requestPermission().finally(() => {
@@ -1269,7 +1696,22 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       adjustStock,
       transactions,
       loyalty,
+      memberDirectory,
+      membershipConfig,
+      updateMembershipConfig,
+      rewards,
+      saveReward,
+      toggleRewardActive,
+      pointLedger,
+      redeemedVouchers,
+      redeemReward,
       vouchers,
+      buildInvoiceForBooking,
+      googleStatus,
+      refreshGoogleStatus,
+      syncBookingCalendar,
+      archiveDocumentToDrive,
+      sendInvoiceByEmail,
       reviews,
       submitReview,
       expenses,
@@ -1300,7 +1742,13 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       stockMovements,
       transactions,
       loyalty,
+      memberDirectory,
+      membershipConfig,
+      rewards,
+      pointLedger,
+      redeemedVouchers,
       vouchers,
+      googleStatus,
       reviews,
       expenses,
       approvals,

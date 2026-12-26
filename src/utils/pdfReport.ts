@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import type { BookingRecord, ExpenseRecord, StaffProfile } from '../types/domain';
+import QRCode from 'qrcode';
+import type { BookingRecord, ExpenseRecord, InvoiceRecord, StaffProfile } from '../types/domain';
 import { formatIdr } from './format';
 
 export interface OwnerPdfReportInput {
@@ -365,4 +366,291 @@ export function downloadBookingReceiptPdf(
   });
 
   doc.save(`Bukti-Transaksi-${booking.bookingCode}.pdf`);
+}
+
+/**
+ * Generates an official A4 Invoice PDF with brand emblem, unique invoice number,
+ * itemized treatment table, assigned staff, discounts, redeemed points, and zero header collisions.
+ */
+export function buildOfficialInvoicePdfDoc(
+  invoice: InvoiceRecord,
+  brandName: string,
+  address: string,
+  contactPhone: string,
+  contactEmail: string
+): jsPDF {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' }) as JsPdfWithAutoTable;
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 16;
+  const contentWidth = pageWidth - marginX * 2;
+  const safeTopY = 38;
+
+  // Brand top stripe + header band
+  doc.setFillColor(185, 120, 131);
+  doc.rect(0, 0, pageWidth, 4.5, 'F');
+  doc.setFillColor(248, 244, 239);
+  doc.rect(0, 4.5, pageWidth, 31, 'F');
+
+  // Monogram emblem circle
+  doc.setFillColor(247, 236, 238);
+  doc.setDrawColor(232, 201, 206);
+  doc.roundedRect(marginX, 10, 13, 13, 3, 3, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(185, 120, 131);
+  doc.text('A', marginX + 6.5, 18.3, { align: 'center' });
+
+  const leftTextMaxW = contentWidth - 78;
+  doc.setTextColor(70, 55, 53);
+  doc.setFontSize(13.5);
+  doc.text(brandName, marginX + 16, 14.2);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.6);
+  doc.setTextColor(124, 107, 104);
+  const wrappedAddr = doc.splitTextToSize(address, leftTextMaxW) as string[];
+  doc.text(wrappedAddr.slice(0, 2), marginX + 16, 19);
+  const contactY = wrappedAddr.length > 1 ? 26.8 : 23.5;
+  doc.text(`WhatsApp: ${contactPhone}  |  Email: ${contactEmail}`, marginX + 16, contactY);
+
+  // Right Invoice Meta
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.setTextColor(185, 120, 131);
+  doc.text('INVOICE RESMI', pageWidth - marginX, 14.2, { align: 'right' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.3);
+  doc.setTextColor(70, 55, 53);
+  doc.text(`No. Invoice: ${invoice.invoiceNo}`, pageWidth - marginX, 20.2, { align: 'right' });
+  doc.text(`Diterbitkan: ${invoice.issuedAt}`, pageWidth - marginX, 25.2, { align: 'right' });
+
+  doc.setDrawColor(232, 223, 215);
+  doc.line(marginX, 35.5, pageWidth - marginX, 35.5);
+
+  const infoBoxY = safeTopY + 3;
+  // Customer & Booking Info Grid
+  doc.setFillColor(250, 247, 244);
+  doc.roundedRect(marginX, infoBoxY, contentWidth, 30, 2.5, 2.5, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(124, 107, 104);
+  doc.text('DITAGIHKAN KEPADA', marginX + 4, infoBoxY + 6.5);
+  doc.text('DETAIL JADWAL & PENUGASAN', marginX + contentWidth / 2 + 2, infoBoxY + 6.5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(70, 55, 53);
+  doc.text(invoice.customerName, marginX + 4, infoBoxY + 13);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.text(`Kontak: ${invoice.customerPhone}`, marginX + 4, infoBoxY + 18.5);
+  doc.text(`Kode Booking: ${invoice.bookingCode}`, marginX + 4, infoBoxY + 24);
+
+  doc.text(`Tanggal & Jam: ${invoice.date} · ${invoice.startTime} WIB`, marginX + contentWidth / 2 + 2, infoBoxY + 13);
+  doc.text(`Durasi & Ruangan: ${invoice.totalDurationMinutes} mnt · ${invoice.roomName}`, marginX + contentWidth / 2 + 2, infoBoxY + 18.5);
+  doc.text(`Staf Ditugaskan: ${invoice.assignedStaffName ?? 'Ditetapkan oleh Salon'}`, marginX + contentWidth / 2 + 2, infoBoxY + 24);
+
+  // Itemized Treatments Table
+  autoTable(doc, {
+    startY: infoBoxY + 36,
+    margin: { top: 36, bottom: 24, left: marginX, right: marginX },
+    tableWidth: contentWidth,
+    head: [['No', 'Rincian Treatment', 'Durasi', 'Harga (IDR)']],
+    body: invoice.items.map((item, idx) => [
+      String(idx + 1),
+      item.name,
+      `${item.duration} menit`,
+      formatIdr(item.price),
+    ]),
+    theme: 'grid',
+    showHead: 'everyPage',
+    rowPageBreak: 'avoid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 9,
+      cellPadding: 3.2,
+      textColor: [70, 55, 53],
+      lineColor: [232, 223, 215],
+      lineWidth: 0.25,
+    },
+    headStyles: { fillColor: [185, 120, 131], textColor: [255, 255, 255], fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [250, 247, 244] },
+    columnStyles: {
+      0: { cellWidth: 14, halign: 'center' },
+      1: { cellWidth: contentWidth - 82 },
+      2: { cellWidth: 28, halign: 'right' },
+      3: { cellWidth: 40, halign: 'right', fontStyle: 'bold' },
+    },
+  });
+
+  const summaryY = (doc.lastAutoTable?.finalY ?? 110) + 8;
+
+  // Financial Summary Table (right aligned)
+  autoTable(doc, {
+    startY: summaryY,
+    margin: { top: 36, bottom: 24, left: marginX + contentWidth * 0.42, right: marginX },
+    tableWidth: contentWidth * 0.58,
+    body: [
+      ['Subtotal', formatIdr(invoice.subtotal)],
+      ['Diskon Voucher / Member', `-${formatIdr(invoice.discountAmount)}`],
+      ['Penukaran Point', `${invoice.pointsUsed} pt (-${formatIdr(invoice.pointsValueIdr)})`],
+      ['Total Pembayaran', formatIdr(invoice.totalAmount)],
+      ['Terbayar / Deposit', formatIdr(invoice.depositPaid)],
+      ['Sisa Pelunasan', formatIdr(Math.max(0, invoice.totalAmount - invoice.depositPaid))],
+      ['Metode & Status', `${invoice.paymentMethod} · ${invoice.paymentStatus}`],
+    ],
+    theme: 'plain',
+    rowPageBreak: 'avoid',
+    styles: { fontSize: 9, cellPadding: 2.4, textColor: [70, 55, 53] },
+    columnStyles: {
+      0: { cellWidth: contentWidth * 0.34, textColor: [124, 107, 104] },
+      1: { cellWidth: contentWidth * 0.24, halign: 'right', fontStyle: 'bold' },
+    },
+    didParseCell(data) {
+      if (data.row.index === 3) {
+        data.cell.styles.fillColor = [247, 236, 238];
+        data.cell.styles.textColor = [70, 55, 53];
+        data.cell.styles.fontStyle = 'bold';
+      }
+    },
+  });
+
+  const notesY = (doc.lastAutoTable?.finalY ?? summaryY + 48) + 8;
+  if (notesY < pageHeight - 32) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8);
+    doc.setTextColor(124, 107, 104);
+    doc.text(
+      invoice.notes ??
+        'Catatan: Seluruh layanan bersifat perawatan kosmetik dan relaksasi non-medis. Simpan invoice ini sebagai bukti transaksi resmi.',
+      marginX,
+      notesY,
+      { maxWidth: contentWidth }
+    );
+  }
+
+  // Footer across all pages
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setDrawColor(232, 223, 215);
+    doc.line(marginX, pageHeight - 14, pageWidth - marginX, pageHeight - 14);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(124, 107, 104);
+    doc.text(`${brandName} · Bukti Invoice Resmi (${invoice.invoiceNo})`, marginX, pageHeight - 9);
+    doc.text(`Halaman ${p} dari ${totalPages}`, pageWidth - marginX, pageHeight - 9, { align: 'right' });
+  }
+
+  return doc;
+}
+
+export function downloadOfficialInvoicePdf(
+  invoice: InvoiceRecord,
+  brandName: string,
+  address: string,
+  contactPhone: string,
+  contactEmail: string
+): void {
+  const doc = buildOfficialInvoicePdfDoc(invoice, brandName, address, contactPhone, contactEmail);
+  doc.save(`${invoice.invoiceNo}-${invoice.bookingCode}.pdf`);
+}
+
+/**
+ * Generates a dedicated Booking Confirmation Pass PDF with an embedded ISO/IEC 18004 QR Code PNG
+ * encoding ONLY the opaque check-in verification URL (zero raw sensitive PII in the QR payload).
+ */
+export async function buildBookingPassPdfDoc(
+  booking: BookingRecord,
+  serviceSummary: string,
+  brandName: string,
+  address: string,
+  checkinUrl: string
+): Promise<jsPDF> {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' }) as JsPdfWithAutoTable;
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const marginX = 18;
+  const contentWidth = pageWidth - marginX * 2;
+
+  doc.setFillColor(185, 120, 131);
+  doc.rect(0, 0, pageWidth, 5, 'F');
+  doc.setFillColor(248, 244, 239);
+  doc.rect(0, 5, pageWidth, 29, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(70, 55, 53);
+  doc.text(brandName, marginX, 14.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(124, 107, 104);
+  doc.text('Bukti Pemesanan & Kartu QR Check-in Resmi', marginX, 20.5);
+  doc.setFontSize(7.8);
+  const passAddrLines = doc.splitTextToSize(address, contentWidth) as string[];
+  doc.text(passAddrLines.slice(0, 2), marginX, 25.5);
+
+  // Main Pass Card
+  const cardY = 41;
+  doc.setDrawColor(232, 223, 215);
+  doc.setFillColor(255, 255, 255);
+  doc.roundedRect(marginX, cardY, contentWidth, 94, 4, 4, 'FD');
+
+  // Generate crisp QR Code PNG (ECC Level H, margin 4)
+  const qrDataUrl = await QRCode.toDataURL(checkinUrl, {
+    errorCorrectionLevel: 'H',
+    margin: 4,
+    width: 320,
+    color: { dark: '#000000', light: '#FFFFFF' },
+  });
+
+  doc.addImage(qrDataUrl, 'PNG', marginX + contentWidth - 56, cardY + 12, 48, 48);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(70, 55, 53);
+  doc.text(booking.bookingCode, marginX + contentWidth - 32, cardY + 67, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(124, 107, 104);
+  doc.text('Pindai QR saat tiba di resepsionis', marginX + contentWidth - 32, cardY + 72.5, { align: 'center' });
+
+  // Left Pass Details (zero sensitive medical/contact PII inside QR!)
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(185, 120, 131);
+  doc.text('BUKTI PEMESANAN TREATMENT', marginX + 8, cardY + 13);
+
+  doc.setFontSize(15);
+  doc.setTextColor(70, 55, 53);
+  doc.text(booking.bookingCode, marginX + 8, cardY + 22);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.text(`Nama Customer: ${booking.customerName}`, marginX + 8, cardY + 34);
+  doc.text(`Treatment: ${serviceSummary}`, marginX + 8, cardY + 42, { maxWidth: contentWidth - 72 });
+  doc.text(`Tanggal & Waktu: ${booking.date} · ${booking.startTime} WIB`, marginX + 8, cardY + 56);
+  doc.text(`Ruangan: ${booking.roomName} (${booking.totalDurationMinutes} menit)`, marginX + 8, cardY + 64);
+  doc.text(`Status Pemesanan: ${booking.status}`, marginX + 8, cardY + 72);
+  doc.text(`Status Pembayaran: ${booking.paymentStatus}`, marginX + 8, cardY + 80);
+
+  doc.setFontSize(8);
+  doc.setTextColor(124, 107, 104);
+  doc.text(
+    'QR Code hanya memuat tautan verifikasi kode booking tanpa menyimpan data pribadi sensitif secara langsung.',
+    marginX,
+    cardY + 104
+  );
+
+  return doc;
+}
+
+export async function downloadBookingPassPdf(
+  booking: BookingRecord,
+  serviceSummary: string,
+  brandName: string,
+  address: string,
+  checkinUrl: string
+): Promise<void> {
+  const doc = await buildBookingPassPdfDoc(booking, serviceSummary, brandName, address, checkinUrl);
+  doc.save(`Bukti-Pemesanan-${booking.bookingCode}.pdf`);
 }

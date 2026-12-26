@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  Award,
   Bell,
+  CalendarPlus,
+  CheckCircle2,
   Copy,
   Download,
   ExternalLink,
@@ -13,14 +16,18 @@ import {
   Sparkles,
   Star,
   Ticket,
+  UserCog,
 } from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
 import { useAuth } from '../../store/AuthContext';
+import type { LoyaltyRewardItem } from '../../types/domain';
 import { formatIdr } from '../../utils/format';
-import { downloadBookingReceiptPdf } from '../../utils/pdfReport';
+import { buildGoogleCalendarTemplateUrl, downloadBookingIcs } from '../../utils/googleCalendarLink';
+import { downloadBookingPassPdf } from '../../utils/pdfReport';
 import { QrCodeSvg } from '../../components/ui/QrCodeSvg';
 import { bookingStatusTone, StatusBadge } from '../../components/ui/StatusBadge';
 import { ModalDialog } from '../../components/ui/ModalDialog';
+import { InvoiceModal } from '../../components/ui/InvoiceModal';
 
 const REVIEW_TAGS = ['Pelayanan Ramah', 'Ruangan Nyaman', 'Tepat Waktu', 'Harga Transparan'];
 
@@ -32,7 +39,13 @@ export function CustomerPortalPage() {
     staff,
     settings,
     loyalty,
+    membershipConfig,
+    rewards,
+    pointLedger,
+    redeemedVouchers,
+    redeemReward,
     vouchers,
+    buildInvoiceForBooking,
     pushEnabled,
     enablePushNotifications,
     updateTreatmentAndConsent,
@@ -50,18 +63,42 @@ export function CustomerPortalPage() {
   const [rating, setRating] = useState(5);
   const [selectedTags, setSelectedTags] = useState<string[]>(['Pelayanan Ramah', 'Ruangan Nyaman']);
   const [reviewComment, setReviewComment] = useState('');
-  const [receiptOpen, setReceiptOpen] = useState(false);
+  const [invoiceBookingId, setInvoiceBookingId] = useState<string | null>(null);
   const [aftercareModal, setAftercareModal] = useState<string | null>(null);
+  const [confirmReward, setConfirmReward] = useState<LoyaltyRewardItem | null>(null);
+  const [redeemError, setRedeemError] = useState<string | null>(null);
 
-  const progressPct = Math.min(100, Math.round((loyalty.points / loyalty.nextTierPoints) * 100));
+  // Compute exact 3-Tier Membership Progress (Bronze -> Silver -> Gold)
+  const orderedTiers = [...membershipConfig.tiers].sort((a, b) => a.minSpendIdr - b.minSpendIdr);
+  const currentTierIdx = orderedTiers.findIndex((t) => t.key === loyalty.tier);
+  const currentTierRule = orderedTiers[currentTierIdx] ?? orderedTiers[0];
+  const nextTierRule = currentTierIdx >= 0 && currentTierIdx < orderedTiers.length - 1 ? orderedTiers[currentTierIdx + 1] : null;
+  const remainingSpend = nextTierRule ? Math.max(0, nextTierRule.minSpendIdr - loyalty.totalSpendIdr) : 0;
+  const tierProgressPct = nextTierRule
+    ? Math.min(
+        100,
+        Math.round(
+          ((loyalty.totalSpendIdr - currentTierRule.minSpendIdr) /
+            Math.max(1, nextTierRule.minSpendIdr - currentTierRule.minSpendIdr)) *
+            100
+        )
+      )
+    : 100;
 
-  const copyReferral = async () => {
+  const evalLabel =
+    membershipConfig.evaluationPeriod === 'permanent'
+      ? 'Berlaku permanen'
+      : membershipConfig.evaluationPeriod === 'semi_annual_6m'
+        ? 'Evaluasi setiap 6 bulan'
+        : 'Evaluasi tahunan (12 bulan)';
+
+  const copyCode = async (code: string, label: string) => {
     try {
-      await navigator.clipboard.writeText(loyalty.referralCode);
+      await navigator.clipboard.writeText(code);
     } catch {
-      // Fallback ignored
+      // ignore clipboard fallback
     }
-    notify('success', `Kode referral ${loyalty.referralCode} disalin! Bagikan ke teman (anti self-referral aktif).`);
+    notify('success', `${label} ${code} berhasil disalin!`);
   };
 
   const getServiceNames = (ids: string[]) =>
@@ -75,19 +112,28 @@ export function CustomerPortalPage() {
     ? `${typeof window !== 'undefined' ? window.location.origin : 'https://aurelia-house-of-beauty.vercel.app'}/checkin/${activeBooking.bookingCode}`
     : '';
 
-  const handleDownloadReceipt = () => {
-    if (!activeBooking) return;
-    const rows = activeBooking.serviceIds.map((id) => {
-      const svc = services.find((s) => s.id === id);
-      return {
-        name: svc?.name ?? id,
-        duration: svc?.durationMinutes ?? 60,
-        price: svc?.price ?? 0,
-      };
-    });
-    downloadBookingReceiptPdf(activeBooking, rows, settings.brandName, settings.address);
-    notify('success', `Bukti transaksi ${activeBooking.bookingCode} (PDF) berhasil diunduh.`);
+  const selectedInvoiceBooking = invoiceBookingId
+    ? bookings.find((b) => b.id === invoiceBookingId) ?? null
+    : null;
+  const selectedInvoice = invoiceBookingId ? buildInvoiceForBooking(invoiceBookingId) : null;
+
+  const handleConfirmRedeem = async () => {
+    if (!confirmReward) return;
+    setRedeemError(null);
+    const res = await redeemReward(confirmReward.id);
+    if (!res.ok) {
+      setRedeemError(res.error ?? 'Penukaran reward gagal.');
+      return;
+    }
+    setConfirmReward(null);
   };
+
+  const tierCardStyle =
+    loyalty.tier === 'Gold'
+      ? 'from-[#6C5230] to-[#3B2E2C]'
+      : loyalty.tier === 'Silver'
+        ? 'from-[#5A5458] to-[#3B3336]'
+        : 'from-[#6B4A3E] to-[#3E2C28]';
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:py-10">
@@ -97,16 +143,25 @@ export function CustomerPortalPage() {
             Portal Pelanggan — {user?.name ?? loyalty.customerName}
           </h1>
           <p className="mt-0.5 text-xs text-[#7C6B68]">
-            QR Check-in, Loyalty &amp; Voucher, Riwayat Aftercare, dan Kontrol Privasi Foto Terpisah
+            QR Check-in, Invoice &amp; Bukti Pemesanan, Google Calendar, Membership {loyalty.tier}, dan Katalog Reward Point
           </p>
         </div>
 
-        <StatusBadge tone="green">Sesi Pelanggan Terverifikasi</StatusBadge>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/portal/profil"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#D8CAC0] bg-white px-3.5 text-xs font-semibold text-[#463735] hover:bg-[#FAF7F4]"
+          >
+            <UserCog className="h-3.5 w-3.5 text-[#B97883]" />
+            Kelola Profil &amp; Akun
+          </Link>
+          <StatusBadge tone="green">Member {loyalty.tier} · {loyalty.memberId}</StatusBadge>
+        </div>
       </div>
 
       {/* 3-Column Portal Grid */}
       <div className="mt-7 grid items-start gap-6 lg:grid-cols-3">
-        {/* COLUMN 1: Active Booking, Scannable QR Check-in & Contextual Push */}
+        {/* COLUMN 1: Active Booking, Scannable QR Check-in, Invoice & Google Calendar */}
         <section className="rounded-2xl border border-[#E8DFD7] bg-white p-5 shadow-xs">
           <div className="flex items-center justify-between">
             <h2 className="font-editorial text-2xl font-semibold text-[#463735]">Detail Booking</h2>
@@ -117,18 +172,18 @@ export function CustomerPortalPage() {
             )}
           </div>
 
-          {activeBooking && (
+          {activeBooking ? (
             <div className="mt-4 flex flex-col items-center rounded-2xl border border-[#EFE6DC] bg-[#FAF7F4] p-5 text-center">
               <QrCodeSvg
                 value={checkinQrUrl}
-                size={172}
+                size={168}
                 label={`QR Code Check-in Booking ${activeBooking.bookingCode}`}
               />
               <p className="mt-3 tabular-nums text-base font-bold tracking-wide text-[#463735]">
                 {activeBooking.bookingCode}
               </p>
               <p className="mt-0.5 text-[11px] text-[#7C6B68]">
-                Pindai dengan kamera smartphone untuk verifikasi Check-in
+                QR Code valid (tanpa ekspos data sensitif) — pindai saat tiba di resepsionis
               </p>
               <Link
                 to={`/checkin/${activeBooking.bookingCode}`}
@@ -159,23 +214,75 @@ export function CustomerPortalPage() {
                 </div>
               </div>
 
+              {/* Invoice, Booking Pass PDF & Reschedule Actions */}
               <div className="mt-4 grid w-full grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => updateBookingStatus(activeBooking.id, 'Rescheduled', 'Permintaan reschedule pelanggan')}
-                  className="min-h-[40px] rounded-xl border border-[#D8CAC0] bg-white px-3 text-xs font-semibold text-[#463735] hover:bg-[#FAF7F4]"
+                  onClick={() => setInvoiceBookingId(activeBooking.id)}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#B97883] px-3 text-xs font-semibold text-white hover:bg-[#A46570]"
                 >
-                  Reschedule
+                  <Receipt className="h-3.5 w-3.5" />
+                  Invoice Resmi
                 </button>
                 <button
                   type="button"
-                  onClick={() => setReceiptOpen(true)}
+                  onClick={() =>
+                    downloadBookingPassPdf(
+                      activeBooking,
+                      getServiceNames(activeBooking.serviceIds),
+                      settings.brandName,
+                      settings.address,
+                      checkinQrUrl
+                    )
+                  }
                   className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#D8CAC0] bg-white px-3 text-xs font-semibold text-[#463735] hover:bg-[#FAF7F4]"
                 >
-                  <Receipt className="h-3.5 w-3.5" />
-                  Bukti Bayar
+                  <Download className="h-3.5 w-3.5 text-[#B97883]" />
+                  Bukti + QR
                 </button>
               </div>
+
+              {/* Google Calendar Integration (Customer Personal Calendar + .ics) */}
+              <div className="mt-2.5 grid w-full grid-cols-2 gap-2">
+                <a
+                  href={buildGoogleCalendarTemplateUrl(
+                    activeBooking,
+                    getServiceNames(activeBooking.serviceIds),
+                    settings.address
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#E8DFD7] bg-white px-2.5 text-[11px] font-semibold text-[#463735] hover:bg-[#F7ECEE]"
+                >
+                  <CalendarPlus className="h-3.5 w-3.5 text-[#B97883]" />
+                  Google Calendar
+                </a>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadBookingIcs(
+                      activeBooking,
+                      getServiceNames(activeBooking.serviceIds),
+                      settings.address
+                    )
+                  }
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#E8DFD7] bg-white px-2.5 text-[11px] font-semibold text-[#463735] hover:bg-[#FAF7F4]"
+                >
+                  Unduh .ICS
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => updateBookingStatus(activeBooking.id, 'Rescheduled', 'Permintaan reschedule pelanggan')}
+                className="mt-2.5 min-h-[38px] w-full rounded-xl border border-[#E8DFD7] bg-white text-xs font-semibold text-[#6B5A57] hover:bg-[#FAF7F4]"
+              >
+                Ajukan Reschedule Jadwal
+              </button>
+            </div>
+          ) : (
+            <div className="mt-4 rounded-2xl border border-[#EFE6DC] bg-[#FAF7F4] p-6 text-center text-xs text-[#7C6B68]">
+              Belum ada booking aktif. <Link to="/booking" className="font-semibold text-[#B97883] underline">Buat Booking Sekarang</Link>
             </div>
           )}
 
@@ -202,86 +309,190 @@ export function CustomerPortalPage() {
           </div>
         </section>
 
-        {/* COLUMN 2: Loyalty, Vouchers, Gift Card, Referral & Review */}
+        {/* COLUMN 2: 3-Tier Membership (Bronze / Silver / Gold), Reward Redemption Catalog & Vouchers */}
         <section className="space-y-4">
-          {/* Gold Member Card */}
-          <div className="rounded-2xl bg-gradient-to-br from-[#5A4843] to-[#3B2E2C] p-5 text-white shadow-sm">
+          {/* 3-Tier Membership Card */}
+          <div className={`rounded-2xl bg-gradient-to-br ${tierCardStyle} p-5 text-white shadow-sm`}>
             <div className="flex items-center justify-between text-[11px] tracking-wider text-[#E6CFA8] uppercase">
-              <span>{loyalty.tier} MEMBER · {user?.name ?? loyalty.customerName}</span>
+              <span className="inline-flex items-center gap-1.5">
+                <Award className="h-4 w-4" />
+                {currentTierRule.displayName} MEMBER · {loyalty.memberId}
+              </span>
               <Sparkles className="h-4 w-4" />
             </div>
             <p className="font-editorial mt-2 tabular-nums text-4xl font-semibold text-[#F4E3C5]">
-              {loyalty.points.toLocaleString('id-ID')} <span className="font-sans text-sm font-normal">Poin</span>
+              {loyalty.points.toLocaleString('id-ID')}{' '}
+              <span className="font-sans text-sm font-normal">Point</span>
             </p>
+            <p className="mt-1 text-[11px] text-[#E8DFD7]">
+              Akumulasi Transaksi: <strong>{formatIdr(loyalty.totalSpendIdr)}</strong> · {evalLabel}
+            </p>
+
             <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/15">
-              <div className="h-full rounded-full bg-[#C9AE83]" style={{ width: `${progressPct}%` }} />
+              <div className="h-full rounded-full bg-[#C9AE83] transition-all" style={{ width: `${tierProgressPct}%` }} />
             </div>
             <p className="mt-2 text-[11px] text-[#E8DFD7]">
-              {Math.max(0, loyalty.nextTierPoints - loyalty.points)} poin lagi menuju Platinum · Poin anti duplikat
+              {nextTierRule
+                ? `Tambah ${formatIdr(remainingSpend)} lagi untuk naik ke tingkat ${nextTierRule.displayName} (Bonus +${nextTierRule.bonusPointPercent}% point)`
+                : `Anda berada di tingkat tertinggi ${currentTierRule.displayName} (Bonus +${currentTierRule.bonusPointPercent}% point)`}
             </p>
+            <ul className="mt-3 space-y-1 border-t border-white/15 pt-2.5 text-[11px] text-[#F4E3C5]">
+              {currentTierRule.benefits.map((b) => (
+                <li key={b} className="flex items-center gap-1.5">
+                  <CheckCircle2 className="h-3 w-3 shrink-0 text-[#E6CFA8]" />
+                  <span>{b}</span>
+                </li>
+              ))}
+            </ul>
           </div>
 
-          {/* Vouchers & Gift Card */}
-          <div className="space-y-3 rounded-2xl border border-[#E8DFD7] bg-white p-4">
+          {/* Interactive Loyalty Reward Redemption Catalog */}
+          <div className="rounded-2xl border border-[#E8DFD7] bg-white p-4">
             <div className="flex items-center justify-between">
               <h2 className="flex items-center gap-1.5 text-xs font-bold text-[#463735]">
-                <Ticket className="h-4 w-4 text-[#B97883]" /> Voucher Saya ({vouchers.length})
+                <Gift className="h-4 w-4 text-[#B97883]" /> Katalog Tukar Loyalty Point
               </h2>
+              <span className="tabular-nums text-[11px] font-bold text-[#B97883]">
+                Saldo: {loyalty.points} pt
+              </span>
             </div>
+            <p className="mt-1 text-[11px] text-[#7C6B68]">
+              Pilih reward untuk menerbitkan kode voucher unik yang langsung dapat dipakai saat booking.
+            </p>
+
+            <div className="mt-3 space-y-2">
+              {rewards
+                .filter((r) => r.active)
+                .map((rwd) => {
+                  const enough = loyalty.points >= rwd.pointsRequired;
+                  return (
+                    <div
+                      key={rwd.id}
+                      className="flex items-center justify-between gap-2.5 rounded-xl border border-[#EFE6DC] bg-[#FAF7F4] p-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#463735]">{rwd.title}</p>
+                        <p className="text-[10.5px] text-[#7C6B68]">
+                          {rwd.pointsRequired} point · Berlaku {rwd.validityDays} hari
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!enough}
+                        onClick={() => {
+                          setRedeemError(null);
+                          setConfirmReward(rwd);
+                        }}
+                        className={`shrink-0 rounded-lg px-3 py-1.5 text-[11px] font-semibold transition-colors ${
+                          enough
+                            ? 'bg-[#B97883] text-white hover:bg-[#A46570]'
+                            : 'cursor-not-allowed border border-[#E8DFD7] bg-white text-[#A99C98]'
+                        }`}
+                      >
+                        {enough ? 'Tukarkan' : 'Kurang'}
+                      </button>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+
+          {/* Active Vouchers (Including Newly Redeemed Reward Vouchers!) */}
+          <div className="space-y-2.5 rounded-2xl border border-[#E8DFD7] bg-white p-4">
+            <h2 className="flex items-center gap-1.5 text-xs font-bold text-[#463735]">
+              <Ticket className="h-4 w-4 text-[#B97883]" /> Voucher Aktif Anda ({vouchers.length})
+            </h2>
             {vouchers.map((v) => (
               <div key={v.code} className="rounded-xl border border-[#EFE6DC] bg-[#FAF7F4] p-3 text-xs">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <strong className="text-[#463735]">{v.title}</strong>
-                  <span className="rounded bg-white px-2 py-0.5 font-mono text-[10.5px] font-bold text-[#B97883]">
-                    {v.code}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => copyCode(v.code, 'Kode voucher')}
+                    className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 font-mono text-[10.5px] font-bold text-[#B97883] hover:bg-[#F7ECEE]"
+                  >
+                    {v.code} <Copy className="h-2.5 w-2.5" />
+                  </button>
                 </div>
                 <p className="mt-1 text-[11px] text-[#7C6B68]">
                   Min. {formatIdr(v.minTransaction)} · Berlaku s/d {v.validUntil}
                 </p>
               </div>
             ))}
+          </div>
 
-            <div className="rounded-xl border border-[#E9D9BD] bg-[#FBF5EA] p-3 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 font-bold text-[#463735]">
-                  <Gift className="h-4 w-4 text-[#C9AE83]" /> Gift Card Digital
-                </span>
-                <span className="tabular-nums font-bold text-[#463735]">
-                  {formatIdr(loyalty.giftCardBalance)}
-                </span>
-              </div>
-              <p className="mt-1 text-[11px] text-[#7A5422]">
-                Kode: <strong className="font-mono">{loyalty.giftCardCode}</strong> · Berlaku s/d {loyalty.giftCardExpiry}
-              </p>
+          {/* Point History Ledger */}
+          <div className="rounded-2xl border border-[#E8DFD7] bg-white p-4 text-xs">
+            <h2 className="font-bold text-[#463735]">
+              Riwayat Perolehan &amp; Penukaran Point ({redeemedVouchers.length} ditukar)
+            </h2>
+            <div className="mt-2.5 max-h-48 space-y-1.5 overflow-y-auto">
+              {pointLedger.slice(0, 8).map((entry) => (
+                <div
+                  key={entry.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-[#F0E9E2] bg-[#FAF7F4] px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-medium text-[#463735]">{entry.description}</p>
+                    <p className="text-[10.5px] text-[#7C6B68]">
+                      {entry.referenceCode} · {entry.createdAt}
+                    </p>
+                  </div>
+                  <strong
+                    className={`shrink-0 tabular-nums ${
+                      entry.pointsDelta >= 0 ? 'text-[#2F7D57]' : 'text-[#A83A4A]'
+                    }`}
+                  >
+                    {entry.pointsDelta >= 0 ? `+${entry.pointsDelta}` : entry.pointsDelta} pt
+                  </strong>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* COLUMN 3: Booking/Invoice History, Aftercare, Review & Separated Photo Consent */}
+        <section className="space-y-4">
+          <div className="rounded-2xl border border-[#E8DFD7] bg-white p-5">
+            <h2 className="font-editorial text-2xl font-semibold text-[#463735]">
+              Riwayat Booking, Invoice &amp; Aftercare
+            </h2>
+            <div className="mt-3 space-y-2.5">
+              {myBookings.map((bk) => (
+                <div key={bk.id} className="rounded-xl border border-[#EFE6DC] bg-[#FAF7F4] p-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[#463735]">{getServiceNames(bk.serviceIds)}</span>
+                    <StatusBadge tone={bookingStatusTone(bk.status)}>{bk.status}</StatusBadge>
+                  </div>
+                  <p className="mt-1 text-[11px] text-[#7C6B68]">
+                    {bk.date} · {bk.bookingCode} · {formatIdr(bk.totalAmount)}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setInvoiceBookingId(bk.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E8DFD7] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#463735] hover:bg-[#F7ECEE]"
+                    >
+                      <Receipt className="h-3 w-3 text-[#B97883]" />
+                      Lihat Invoice
+                    </button>
+                    {bk.aftercareSummary && (
+                      <button
+                        type="button"
+                        onClick={() => setAftercareModal(bk.aftercareSummary ?? null)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E8DFD7] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#463735] hover:bg-[#F8F4EF]"
+                      >
+                        <FileText className="h-3 w-3 text-[#B97883]" />
+                        Aftercare
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
 
-          {/* Referral */}
-          <div className="rounded-2xl border border-[#E8DFD7] bg-white p-4">
-            <h2 className="text-xs font-bold text-[#463735]">Ajak Teman &amp; Dapatkan Poin</h2>
-            <p className="mt-0.5 text-[11px] text-[#7C6B68]">
-              {loyalty.referralsCount} teman bergabung · Proteksi anti self-referral aktif
-            </p>
-            <div className="mt-2.5 flex gap-2">
-              <input
-                type="text"
-                readOnly
-                value={loyalty.referralCode}
-                aria-label="Kode referral Anda"
-                className="min-h-[40px] flex-1 rounded-xl border border-[#E8DFD7] bg-[#FAF7F4] px-3 font-mono text-xs font-bold text-[#463735]"
-              />
-              <button
-                type="button"
-                onClick={copyReferral}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#B97883] px-4 text-xs font-semibold text-white hover:bg-[#A46570]"
-              >
-                <Copy className="h-3.5 w-3.5" /> Salin
-              </button>
-            </div>
-          </div>
-
-          {/* Review Form (ONLY for Completed bookings) */}
+          {/* Review Form (Completed Bookings Only) */}
           <div className="rounded-2xl border border-[#E8DFD7] bg-white p-4">
             <h2 className="text-xs font-bold text-[#463735]">Ulasan Treatment Selesai</h2>
             {reviewableBooking ? (
@@ -350,40 +561,8 @@ export function CustomerPortalPage() {
               </p>
             )}
           </div>
-        </section>
 
-        {/* COLUMN 3: Beauty Profile, Aftercare History & Separated Photo Consent */}
-        <section className="space-y-4">
-          <div className="rounded-2xl border border-[#E8DFD7] bg-white p-5">
-            <h2 className="font-editorial text-2xl font-semibold text-[#463735]">
-              Riwayat &amp; Aftercare
-            </h2>
-            <div className="mt-3 space-y-2.5">
-              {myBookings.map((bk) => (
-                <div key={bk.id} className="rounded-xl border border-[#EFE6DC] bg-[#FAF7F4] p-3 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-[#463735]">{getServiceNames(bk.serviceIds)}</span>
-                    <StatusBadge tone={bookingStatusTone(bk.status)}>{bk.status}</StatusBadge>
-                  </div>
-                  <p className="mt-1 text-[11px] text-[#7C6B68]">
-                    {bk.date} · {bk.bookingCode}
-                  </p>
-                  {bk.aftercareSummary && (
-                    <button
-                      type="button"
-                      onClick={() => setAftercareModal(bk.aftercareSummary ?? null)}
-                      className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-[#E8DFD7] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#463735] hover:bg-[#F8F4EF]"
-                    >
-                      <FileText className="h-3.5 w-3.5 text-[#B97883]" />
-                      Baca Instruksi Aftercare
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Separated Before-After Internal vs Marketing Consent */}
+          {/* Separated Before-After Photo Consent */}
           {activeBooking?.beforeAfter && (
             <div className="rounded-2xl border border-[#E8DFD7] bg-white p-5">
               <h2 className="font-editorial text-2xl font-semibold text-[#463735]">
@@ -392,7 +571,6 @@ export function CustomerPortalPage() {
               <p className="mt-1 text-[11px] text-[#7C6B68]">
                 Foto publik tidak pernah ditampilkan bila Anda hanya menyetujui dokumentasi internal.
               </p>
-
               <div className="mt-4 space-y-3">
                 <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#EFE6DC] bg-[#FAF7F4] p-3 text-xs">
                   <div>
@@ -408,7 +586,6 @@ export function CustomerPortalPage() {
                     className="h-5 w-5 accent-[#B97883]"
                   />
                 </label>
-
                 <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#EFE6DC] bg-[#FAF7F4] p-3 text-xs">
                   <div>
                     <p className="flex items-center gap-1 font-semibold text-[#463735]">
@@ -431,70 +608,71 @@ export function CustomerPortalPage() {
                   />
                 </label>
               </div>
-
-              <div className="mt-4 space-y-1.5 border-t border-[#F0E9E2] pt-3 text-[11px] text-[#7C6B68]">
-                <p className="flex items-center gap-1.5">
-                  <ShieldCheck className="h-3.5 w-3.5 text-[#2F7D57]" />
-                  Catatan profil kecantikan &amp; wellness bersifat non-medis (bukan rekam medis).
-                </p>
-                <button
-                  type="button"
-                  onClick={() =>
-                    notify('info', 'Permintaan akses/koreksi/penghapusan data pribadi (UU PDP) dicatat untuk verifikasi Admin.')
-                  }
-                  className="font-semibold text-[#B97883] hover:underline"
-                >
-                  Kelola / Minta Penghapusan Data Pribadi
-                </button>
-              </div>
+              <p className="mt-3 flex items-center gap-1.5 border-t border-[#F0E9E2] pt-3 text-[11px] text-[#7C6B68]">
+                <ShieldCheck className="h-3.5 w-3.5 text-[#2F7D57]" />
+                Catatan kecantikan &amp; wellness bersifat non-medis.
+              </p>
             </div>
           )}
         </section>
       </div>
 
-      {/* Digital Receipt Modal */}
+      {/* Official Invoice & Booking Pass Modal */}
+      <InvoiceModal
+        open={Boolean(invoiceBookingId)}
+        onClose={() => setInvoiceBookingId(null)}
+        booking={selectedInvoiceBooking}
+        invoice={selectedInvoice}
+      />
+
+      {/* Reward Redemption Confirmation Modal */}
       <ModalDialog
-        open={receiptOpen}
-        onClose={() => setReceiptOpen(false)}
-        title="Bukti Transaksi Digital"
-        subtitle={activeBooking ? `Kode Booking ${activeBooking.bookingCode}` : undefined}
+        open={Boolean(confirmReward)}
+        onClose={() => setConfirmReward(null)}
+        title="Konfirmasi Penukaran Loyalty Point"
+        subtitle="Pastikan pilihan reward Anda sebelum saldo point dikurangi"
         maxWidthClass="max-w-md"
       >
-        {activeBooking && (
+        {confirmReward && (
           <div className="space-y-3 text-xs">
-            <div className="flex justify-between">
-              <span className="text-[#7C6B68]">Pelanggan</span>
-              <strong>{activeBooking.customerName}</strong>
+            <div className="rounded-xl border border-[#EFE6DC] bg-[#FAF7F4] p-3.5">
+              <p className="text-sm font-bold text-[#463735]">{confirmReward.title}</p>
+              <p className="mt-1 text-[#6B5A57]">{confirmReward.description}</p>
+              <p className="mt-2 font-semibold text-[#B97883]">
+                Kebutuhan Point: {confirmReward.pointsRequired} pt · Masa berlaku {confirmReward.validityDays} hari
+              </p>
             </div>
-            <div className="flex justify-between">
-              <span className="text-[#7C6B68]">Layanan</span>
-              <strong className="text-right">{getServiceNames(activeBooking.serviceIds)}</strong>
+            <div className="flex justify-between text-[#6B5A57]">
+              <span>Saldo Saat Ini</span>
+              <strong className="tabular-nums">{loyalty.points} pt</strong>
             </div>
-            <div className="flex justify-between">
-              <span className="text-[#7C6B68]">Metode</span>
-              <strong>{activeBooking.paymentMethod}</strong>
+            <div className="flex justify-between text-[#463735]">
+              <span>Sisa Saldo Setelah Penukaran</span>
+              <strong className="tabular-nums text-[#2F7D57]">
+                {Math.max(0, loyalty.points - confirmReward.pointsRequired)} pt
+              </strong>
             </div>
-            <div className="flex justify-between border-t border-[#EFE6DC] pt-2">
-              <span className="text-[#7C6B68]">Total Tagihan</span>
-              <strong className="tabular-nums">{formatIdr(activeBooking.totalAmount)}</strong>
+            {redeemError && (
+              <p role="alert" className="rounded-lg bg-[#FBEFEF] px-3 py-2 text-[#A83A4A]">
+                {redeemError}
+              </p>
+            )}
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmReward(null)}
+                className="min-h-[42px] flex-1 rounded-xl border border-[#E8DFD7] bg-white font-semibold text-[#463735]"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRedeem}
+                className="min-h-[42px] flex-1 rounded-xl bg-[#B97883] font-semibold text-white hover:bg-[#A46570]"
+              >
+                Konfirmasi &amp; Terbitkan Voucher
+              </button>
             </div>
-            <div className="flex justify-between">
-              <span className="text-[#7C6B68]">Deposit Terbayar</span>
-              <strong className="tabular-nums text-[#2F7D57]">{formatIdr(activeBooking.depositPaid)}</strong>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-[#7C6B68]">Status Pembayaran</span>
-              <StatusBadge tone="green">{activeBooking.paymentStatus}</StatusBadge>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleDownloadReceipt}
-              className="mt-3 inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-[#B97883] text-xs font-semibold text-white hover:bg-[#A46570]"
-            >
-              <Download className="h-4 w-4" />
-              Unduh Bukti Transaksi (PDF)
-            </button>
           </div>
         )}
       </ModalDialog>

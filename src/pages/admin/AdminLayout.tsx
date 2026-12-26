@@ -8,6 +8,7 @@ import {
   LogOut,
   MessageSquare,
   Package,
+  UserCog,
 } from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
 import { useAuth } from '../../store/AuthContext';
@@ -84,6 +85,11 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
                 {lowStockCount}
               </span>
             )}
+          </NavLink>
+          <NavLink to="/admin/profil" className={linkClass}>
+            <span className="flex items-center gap-2 whitespace-nowrap">
+              <UserCog className="h-4 w-4" /> Profil &amp; Akun Admin
+            </span>
           </NavLink>
         </nav>
 

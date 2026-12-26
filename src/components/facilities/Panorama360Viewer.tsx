@@ -16,6 +16,7 @@ interface Panorama360ViewerProps {
   room: RoomFacility;
   allRooms: RoomFacility[];
   onSelectRoom: (roomId: string) => void;
+  onShowRoomList?: () => void;
 }
 
 interface ProjectedHotspot {
@@ -25,7 +26,7 @@ interface ProjectedHotspot {
   visible: boolean;
 }
 
-export function Panorama360Viewer({ room, allRooms, onSelectRoom }: Panorama360ViewerProps) {
+export function Panorama360Viewer({ room, allRooms, onSelectRoom, onShowRoomList }: Panorama360ViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasHostRef = useRef<HTMLDivElement>(null);
 
@@ -290,17 +291,30 @@ export function Panorama360Viewer({ room, allRooms, onSelectRoom }: Panorama360V
         </div>
       )}
 
-      {/* Top Overlay: Room Name + Live Compass Yaw */}
-      <div className="pointer-events-none absolute top-3 right-3 left-3 flex items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-2 rounded-full bg-[#463735]/85 px-3.5 py-1.5 text-xs font-semibold text-white backdrop-blur-xs">
-          <Compass className="h-3.5 w-3.5 text-[#E8C9C9]" />
-          <span>{room.name}</span>
-          <span className="tabular-nums text-[11px] text-[#E8DFD7]">· 360° ({yaw}°)</span>
+      {/* Top Overlay: Sequence Room Name + Daftar Ruangan + Live Compass Yaw */}
+      <div className="pointer-events-none absolute top-3 right-3 left-3 z-20 flex flex-wrap items-center justify-between gap-2">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-2 rounded-full bg-[#463735]/85 px-3.5 py-1.5 text-xs font-semibold text-white backdrop-blur-xs">
+            <Compass className="h-3.5 w-3.5 text-[#E8C9C9]" />
+            <span>
+              {room.sequenceOrder}/{allRooms.length} · {room.name}
+            </span>
+            <span className="tabular-nums text-[11px] text-[#E8DFD7]">({yaw}°)</span>
+          </div>
+          {onShowRoomList && (
+            <button
+              type="button"
+              onClick={onShowRoomList}
+              className="rounded-full bg-white/95 px-3 py-1.5 text-[11px] font-semibold text-[#463735] shadow-xs hover:bg-[#F7ECEE]"
+            >
+              Daftar Ruangan
+            </button>
+          )}
         </div>
 
         <span className="hidden items-center gap-1.5 rounded-full bg-white/90 px-3 py-1 text-[11px] font-medium text-[#463735] sm:inline-flex">
           <Move className="h-3.5 w-3.5 text-[#B97883]" />
-          Geser / Drag untuk eksplorasi 360°
+          Geser / Usap untuk eksplorasi 360°
         </span>
       </div>
 

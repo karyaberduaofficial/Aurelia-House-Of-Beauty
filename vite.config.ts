@@ -80,6 +80,7 @@ export default defineConfig({
           'vendor-react': ['react', 'react-dom', 'react-router-dom'],
           'vendor-three': ['three'],
           'vendor-pdf': ['jspdf', 'jspdf-autotable'],
+          'vendor-excel': ['exceljs'],
           'vendor-leaflet': ['leaflet'],
         },
       },

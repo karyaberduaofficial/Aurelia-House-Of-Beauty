@@ -17,10 +17,11 @@ coverage/
 *secret*
 *credential*
 
-# Internal documentation, PRD, and agent/workflow directories
+# Internal documentation, PRD, Figma export bundles, and agent/workflow directories
 *.prd.md
 *PRD*.md
 docs/
+figma-export/
 workflows/
 .agent/
 .gemini/

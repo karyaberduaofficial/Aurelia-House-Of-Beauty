@@ -349,8 +349,8 @@ export function LandingPage() {
             </div>
             <div className="relative mt-4 overflow-hidden rounded-xl border border-[#E8DFD7]">
               <img
-                src={rooms[1]?.image ?? rooms[0].image}
-                alt="Suasana Hair Studio Aurelia House of Beauty"
+                src={rooms[3]?.image ?? rooms[0].image}
+                alt="Interior Ruang Hair Treatment Aurelia House of Beauty"
                 loading="lazy"
                 className="aspect-[16/9] w-full object-cover"
               />

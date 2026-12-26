@@ -13,6 +13,7 @@ import { CustomerPortalPage } from './pages/customer/CustomerPortalPage';
 import { CheckInVerifyPage } from './pages/customer/CheckInVerifyPage';
 import { RoleLoginPage } from './pages/auth/RoleLoginPage';
 import { StaffPortalPage } from './pages/staff/StaffPortalPage';
+import { ProfileManagementPage } from './pages/shared/ProfileManagementPage';
 import { AdminLayout } from './pages/admin/AdminLayout';
 import { AdminOperationsPage } from './pages/admin/AdminOperationsPage';
 import { AdminPosTreatmentPage } from './pages/admin/AdminPosTreatmentPage';
@@ -21,6 +22,7 @@ import { AdminInventoryPage } from './pages/admin/AdminInventoryPage';
 import { OwnerLayout } from './pages/owner/OwnerLayout';
 import { OwnerBiDashboardPage } from './pages/owner/OwnerBiDashboardPage';
 import { OwnerGovernancePage } from './pages/owner/OwnerGovernancePage';
+import { OwnerMembershipGooglePage } from './pages/owner/OwnerMembershipGooglePage';
 
 export default function App() {
   return (
@@ -36,14 +38,14 @@ export default function App() {
             <Route path="/booking" element={<CustomerLayout><BookingPage /></CustomerLayout>} />
             <Route path="/checkin/:bookingCode" element={<CustomerLayout><CheckInVerifyPage /></CustomerLayout>} />
 
-            {/* Dedicated Role-Separated Login Paths */}
+            {/* Dedicated Role-Separated Login & Registration Paths */}
             <Route path="/login" element={<RoleLoginPage role="customer" />} />
             <Route path="/login/customer" element={<RoleLoginPage role="customer" />} />
             <Route path="/login/staf" element={<RoleLoginPage role="staff" />} />
             <Route path="/login/admin" element={<RoleLoginPage role="admin" />} />
             <Route path="/login/owner" element={<RoleLoginPage role="owner" />} />
 
-            {/* Protected Customer Portal */}
+            {/* Protected Customer Portal & Profile Management */}
             <Route
               path="/portal"
               element={
@@ -52,8 +54,16 @@ export default function App() {
                 </ProtectedRoute>
               }
             />
+            <Route
+              path="/portal/profil"
+              element={
+                <ProtectedRoute allowedRoles={['customer']} primaryRole="customer">
+                  <CustomerLayout><ProfileManagementPage /></CustomerLayout>
+                </ProtectedRoute>
+              }
+            />
 
-            {/* Protected Staff Portal (Role #4) */}
+            {/* Protected Staff Portal & Profile Management */}
             <Route
               path="/staf"
               element={
@@ -62,8 +72,23 @@ export default function App() {
                 </ProtectedRoute>
               }
             />
+            <Route
+              path="/staf/profil"
+              element={
+                <ProtectedRoute allowedRoles={['staff']} primaryRole="staff">
+                  <div className="min-h-dvh bg-[#FAF7F4]">
+                    <div className="border-b border-[#E8DFD7] bg-white px-6 py-3">
+                      <a href="/staf" className="text-xs font-semibold text-[#B97883] hover:underline">
+                        ← Kembali ke Portal Staf Layanan
+                      </a>
+                    </div>
+                    <ProfileManagementPage />
+                  </div>
+                </ProtectedRoute>
+              }
+            />
 
-            {/* Protected Admin Operations Dashboard */}
+            {/* Protected Admin Operations Dashboard & Profile Management */}
             <Route
               path="/admin"
               element={
@@ -96,8 +121,16 @@ export default function App() {
                 </ProtectedRoute>
               }
             />
+            <Route
+              path="/admin/profil"
+              element={
+                <ProtectedRoute allowedRoles={['admin']} primaryRole="admin">
+                  <AdminLayout><ProfileManagementPage /></AdminLayout>
+                </ProtectedRoute>
+              }
+            />
 
-            {/* Protected Owner Executive BI & Governance Console */}
+            {/* Protected Owner Executive BI, Membership, Google Integration, Governance & Profile */}
             <Route
               path="/owner"
               element={
@@ -107,10 +140,26 @@ export default function App() {
               }
             />
             <Route
+              path="/owner/membership"
+              element={
+                <ProtectedRoute allowedRoles={['owner']} primaryRole="owner">
+                  <OwnerLayout><OwnerMembershipGooglePage /></OwnerLayout>
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path="/owner/governance"
               element={
                 <ProtectedRoute allowedRoles={['owner']} primaryRole="owner">
                   <OwnerLayout><OwnerGovernancePage /></OwnerLayout>
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/owner/profil"
+              element={
+                <ProtectedRoute allowedRoles={['owner']} primaryRole="owner">
+                  <OwnerLayout><ProfileManagementPage /></OwnerLayout>
                 </ProtectedRoute>
               }
             />

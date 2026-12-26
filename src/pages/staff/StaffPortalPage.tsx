@@ -1,22 +1,26 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   CalendarClock,
+  CalendarPlus,
   CheckCircle2,
   Flower2,
   LogOut,
   MessageSquare,
   Send,
   ShieldCheck,
+  UserCog,
 } from 'lucide-react';
 import { useAuth } from '../../store/AuthContext';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
+import { buildGoogleCalendarTemplateUrl, downloadBookingIcs } from '../../utils/googleCalendarLink';
 import { bookingStatusTone, StatusBadge } from '../../components/ui/StatusBadge';
 
 export function StaffPortalPage() {
   const { user, logout } = useAuth();
   const {
+    settings,
     staff,
     bookings,
     services,
@@ -70,8 +74,14 @@ export function StaffPortalPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <StatusBadge tone="green">Sesi Staf Terautentikasi</StatusBadge>
+          <Link
+            to="/staf/profil"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#E8DFD7] bg-white px-3.5 text-xs font-semibold text-[#463735] hover:bg-[#FAF7F4]"
+          >
+            <UserCog className="h-3.5 w-3.5 text-[#B97883]" /> Profil Saya
+          </Link>
           <button
             type="button"
             onClick={handleLogout}
@@ -165,7 +175,32 @@ export function StaffPortalPage() {
                     {activeBooking.bookingCode} · {getServiceNames(activeBooking.serviceIds)}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={buildGoogleCalendarTemplateUrl(
+                      activeBooking,
+                      getServiceNames(activeBooking.serviceIds),
+                      settings.address
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-xl border border-[#E8DFD7] bg-white px-3 py-1.5 text-xs font-semibold text-[#463735] hover:bg-[#FAF7F4]"
+                  >
+                    <CalendarPlus className="h-3.5 w-3.5 text-[#B97883]" /> Google Calendar
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadBookingIcs(
+                        activeBooking,
+                        getServiceNames(activeBooking.serviceIds),
+                        settings.address
+                      )
+                    }
+                    className="rounded-xl border border-[#E8DFD7] bg-white px-3 py-1.5 text-xs font-semibold text-[#463735] hover:bg-[#FAF7F4]"
+                  >
+                    .ICS
+                  </button>
                   {activeBooking.status === 'Checked-in' && (
                     <button
                       type="button"

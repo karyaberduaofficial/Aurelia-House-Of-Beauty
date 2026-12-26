@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Eye, FileText, Plus } from 'lucide-react';
+import { Download, Eye, FileSpreadsheet, FileText, Plus } from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
 import { formatIdr } from '../../utils/format';
 import { downloadCsv } from '../../utils/exportCsv';
+import { downloadExcelReport, type ExcelReportKind } from '../../utils/excelExport';
 import { buildOwnerReportPdfDoc, downloadOwnerReportPdf } from '../../utils/pdfReport';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { ModalDialog } from '../../components/ui/ModalDialog';
@@ -15,11 +16,25 @@ const TOP_SERVICES = [
 ];
 
 export function OwnerBiDashboardPage() {
-  const { settings, staff, expenses, approvals, transactions, resolveApproval, addExpense, notify } =
-    useBeautyFlow();
+  const {
+    settings,
+    bookings,
+    services,
+    staff,
+    memberDirectory,
+    expenses,
+    approvals,
+    transactions,
+    resolveApproval,
+    addExpense,
+    notify,
+  } = useBeautyFlow();
 
   const [categoryFilter, setCategoryFilter] = useState('Semua Kategori');
   const [paymentFilter, setPaymentFilter] = useState('Semua Pembayaran');
+  const [excelKind, setExcelKind] = useState<ExcelReportKind>('lengkap');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
   const [expCategory, setExpCategory] = useState('Bahan Treatment');
@@ -78,6 +93,21 @@ export function OwnerBiDashboardPage() {
   const handleExportPdf = () => {
     downloadOwnerReportPdf(pdfPayload);
     notify('success', 'Laporan PDF A4 berhasil dibuat dan diunduh dengan tata letak rapi.');
+  };
+
+  const handleExportExcel = async () => {
+    await downloadExcelReport(excelKind, {
+      brandName: settings.brandName,
+      address: settings.address,
+      dateFrom: dateFrom || undefined,
+      dateTo: dateTo || undefined,
+      bookings,
+      transactions,
+      staff,
+      members: memberDirectory,
+      services,
+    });
+    notify('success', `File Excel (${excelKind.toUpperCase()}) terformat rapi berhasil diunduh.`);
   };
 
   const handleOpenPdfPreview = () => {
@@ -162,6 +192,64 @@ export function OwnerBiDashboardPage() {
       </header>
 
       <div className="space-y-5 p-6">
+        {/* Structured Excel (.xlsx) Export Bar with Period Filter */}
+        <section className="flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-[#E8DFD7] bg-white p-4 text-xs">
+          <div>
+            <h2 className="flex items-center gap-1.5 text-sm font-bold text-[#463735]">
+              <FileSpreadsheet className="h-4 w-4 text-[#2F7D57]" />
+              Pusat Ekspor Laporan Excel Profesional (.xlsx)
+            </h2>
+            <p className="mt-0.5 text-[11px] text-[#7C6B68]">
+              Berasal dari data aktual sistem dengan filter periode, header beku, autofilter, format Rupiah &amp; rumus total.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-end gap-2">
+            <div>
+              <label htmlFor="xl-kind" className="block text-[10.5px] font-semibold text-[#7C6B68]">Jenis Laporan</label>
+              <select
+                id="xl-kind"
+                value={excelKind}
+                onChange={(e) => setExcelKind(e.target.value as ExcelReportKind)}
+                className="mt-1 min-h-[36px] rounded-xl border border-[#E8DFD7] bg-[#FBF9F7] px-2.5 text-xs"
+              >
+                <option value="lengkap">Workbook Lengkap (5 Sheet)</option>
+                <option value="booking">Laporan Booking</option>
+                <option value="transaksi">Laporan Transaksi</option>
+                <option value="staf">Laporan Staf</option>
+                <option value="membership">Laporan Membership</option>
+                <option value="layanan">Laporan Layanan</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="xl-from" className="block text-[10.5px] font-semibold text-[#7C6B68]">Dari Tanggal</label>
+              <input
+                id="xl-from"
+                type="date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className="mt-1 min-h-[36px] rounded-xl border border-[#E8DFD7] bg-[#FBF9F7] px-2.5 text-xs"
+              />
+            </div>
+            <div>
+              <label htmlFor="xl-to" className="block text-[10.5px] font-semibold text-[#7C6B68]">Sampai Tanggal</label>
+              <input
+                id="xl-to"
+                type="date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className="mt-1 min-h-[36px] rounded-xl border border-[#E8DFD7] bg-[#FBF9F7] px-2.5 text-xs"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#2F7D57] px-4 text-xs font-semibold text-white hover:bg-[#266747]"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" /> Unduh Excel (.xlsx)
+            </button>
+          </div>
+        </section>
+
         {/* 5 Financial KPI Cards */}
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
           <div className="rounded-xl border border-[#E8DFD7] bg-white p-4">

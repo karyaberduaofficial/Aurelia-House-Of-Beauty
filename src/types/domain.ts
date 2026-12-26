@@ -1,14 +1,60 @@
 export type UserRole = 'customer' | 'staff' | 'admin' | 'owner';
+export type AccountStatus = 'active' | 'pending_approval' | 'suspended';
+
+export interface NotificationPrefs {
+  booking: boolean;
+  promo: boolean;
+  security: boolean;
+}
 
 export interface AuthUser {
   id: string;
   email: string;
   name: string;
   role: UserRole;
+  phone: string;
+  avatarUrl?: string;
+  address?: string;
+  accountStatus: AccountStatus;
+  emailVerified: boolean;
+  notificationPrefs: NotificationPrefs;
   staffId?: string;
+  staffPosition?: string;
+  staffSpecialties?: string[];
+  staffAvailability?: 'available' | 'busy' | 'off';
+  staffPublishableExp?: string;
   customerId?: string;
   mfaVerified: boolean;
   sessionIssuedAt: string;
+}
+
+export interface ActiveSessionInfo {
+  id: string;
+  deviceLabel: string;
+  rememberMe: boolean;
+  createdAt: string;
+  isCurrent: boolean;
+}
+
+export interface LoginActivityRecord {
+  id: string;
+  email: string;
+  role: UserRole;
+  deviceLabel: string;
+  outcome: 'success' | 'failed' | 'blocked_role' | 'pending_approval';
+  timestamp: string;
+}
+
+export interface ManagedUserSummary {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: UserRole;
+  accountStatus: AccountStatus;
+  staffPosition?: string;
+  staffSpecialties?: string[];
+  createdAt: string;
 }
 
 export type ServiceCategory =
@@ -90,6 +136,7 @@ export interface RoomHotspot {
 
 export interface RoomFacility {
   id: string;
+  sequenceOrder: number;
   name: string;
   category: string;
   description: string;
@@ -97,6 +144,7 @@ export interface RoomFacility {
   usageRules: string;
   image: string;
   panorama360: string;
+  assetOrigin: 'development_placeholder' | 'verified_actual';
   hotspots: RoomHotspot[];
   active: boolean;
 }
@@ -274,17 +322,121 @@ export interface StockMovement {
   ownerApproved?: boolean;
 }
 
+export type MembershipTierKey = 'Bronze' | 'Silver' | 'Gold';
+
+export interface MembershipTierRule {
+  key: MembershipTierKey;
+  displayName: string;
+  minSpendIdr: number;
+  maxSpendIdr: number | null;
+  bonusPointPercent: number;
+  memberDiscountPercent: number;
+  benefits: string[];
+}
+
+export interface MembershipProgramConfig {
+  pointBaseAmountIdr: number;
+  pointsPerBase: number;
+  evaluationPeriod: 'permanent' | 'semi_annual_6m' | 'annual_12m';
+  reversePointsOnRefund: boolean;
+  tiers: MembershipTierRule[];
+}
+
+export interface LoyaltyRewardItem {
+  id: string;
+  title: string;
+  rewardType: 'discount_nominal' | 'discount_percent' | 'bonus_service';
+  valueAmount: number;
+  pointsRequired: number;
+  validityDays: number;
+  maxUsagePerMember: number;
+  description: string;
+  active: boolean;
+}
+
+export interface PointLedgerEntry {
+  id: string;
+  idempotencyKey: string;
+  customerId: string;
+  entryType: 'earned' | 'redeemed' | 'reversed' | 'promo_bonus' | 'expired';
+  pointsDelta: number;
+  referenceCode: string;
+  description: string;
+  createdAt: string;
+  expiresAt?: string;
+}
+
+export interface RedeemedVoucherRecord {
+  id: string;
+  voucherCode: string;
+  rewardId: string;
+  rewardTitle: string;
+  rewardType: LoyaltyRewardItem['rewardType'];
+  valueAmount: number;
+  pointsSpent: number;
+  status: 'active' | 'used' | 'expired';
+  issuedAt: string;
+  expiresAt: string;
+}
+
 export interface LoyaltyAccount {
+  memberId: string;
   customerId: string;
   customerName: string;
+  totalSpendIdr: number;
   points: number;
-  tier: 'Bronze' | 'Silver' | 'Gold' | 'Platinum';
-  nextTierPoints: number;
+  totalPointsEarned: number;
+  totalPointsUsed: number;
+  tier: MembershipTierKey;
+  joinedAt: string;
+  status: 'Aktif' | 'Nonaktif';
   referralCode: string;
   referralsCount: number;
   giftCardCode: string;
   giftCardBalance: number;
   giftCardExpiry: string;
+}
+
+export interface InvoiceRecord {
+  invoiceNo: string;
+  bookingCode: string;
+  issuedAt: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string;
+  assignedStaffName?: string;
+  roomName: string;
+  date: string;
+  startTime: string;
+  totalDurationMinutes: number;
+  items: { name: string; duration: number; price: number }[];
+  subtotal: number;
+  discountAmount: number;
+  pointsUsed: number;
+  pointsValueIdr: number;
+  totalAmount: number;
+  depositPaid: number;
+  paymentMethod: string;
+  paymentStatus: string;
+  notes?: string;
+}
+
+export interface GoogleIntegrationStatusState {
+  configured: boolean;
+  missingEnv: string[];
+  connected: boolean;
+  status: 'not_configured' | 'disconnected' | 'connected' | 'expired' | 'error';
+  connectedEmail: string | null;
+  scopes: string[];
+  lastSyncAt: string | null;
+  lastError: string | null;
+  driveFolders: {
+    key: string;
+    name: string;
+    visibility: string;
+    remoteFolderId: string | null;
+  }[];
+  syncedEventCount: number;
 }
 
 export interface VoucherItem {

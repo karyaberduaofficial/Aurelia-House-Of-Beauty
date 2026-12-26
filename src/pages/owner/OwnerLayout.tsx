@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { ArrowLeft, BarChart3, Flower2, LogOut, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Award, BarChart3, Flower2, LogOut, ShieldCheck, UserCog } from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
 import { useAuth } from '../../store/AuthContext';
 
@@ -55,9 +55,19 @@ export function OwnerLayout({ children }: { children: React.ReactNode }) {
               </span>
             )}
           </NavLink>
+          <NavLink to="/owner/membership" className={linkClass}>
+            <span className="flex items-center gap-2 whitespace-nowrap">
+              <Award className="h-4 w-4" /> Membership &amp; Google
+            </span>
+          </NavLink>
           <NavLink to="/owner/governance" className={linkClass}>
             <span className="flex items-center gap-2 whitespace-nowrap">
               <ShieldCheck className="h-4 w-4" /> Go-Live, RBAC &amp; Audit
+            </span>
+          </NavLink>
+          <NavLink to="/owner/profil" className={linkClass}>
+            <span className="flex items-center gap-2 whitespace-nowrap">
+              <UserCog className="h-4 w-4" /> Profil &amp; Akun Owner
             </span>
           </NavLink>
         </nav>

@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { AlertTriangle, Camera, CheckCircle2, Download, Lock, Plus, Printer } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, Download, Lock, Plus, Printer, Receipt } from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
 import type { PosOrderItem } from '../../types/domain';
 import { formatIdr } from '../../utils/format';
 import { downloadBookingReceiptPdf } from '../../utils/pdfReport';
 import { StatusBadge } from '../../components/ui/StatusBadge';
+import { InvoiceModal } from '../../components/ui/InvoiceModal';
 
 export function AdminPosTreatmentPage() {
   const {
@@ -16,7 +17,10 @@ export function AdminPosTreatmentPage() {
     completePosCheckout,
     requestRefundOrVoid,
     updateTreatmentAndConsent,
+    buildInvoiceForBooking,
   } = useBeautyFlow();
+
+  const [invoiceOpen, setInvoiceOpen] = useState(false);
 
   const activeBooking = bookings.find((b) => b.bookingCode === 'BF-2026-0842') ?? bookings[0];
   const retailProducts = inventory.filter((p) => p.category === 'Produk Retail' && p.sellPrice);
@@ -268,6 +272,13 @@ export function AdminPosTreatmentPage() {
                   <StatusBadge tone="green">LUNAS</StatusBadge>
                   <button
                     type="button"
+                    onClick={() => setInvoiceOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#B97883] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#A46570]"
+                  >
+                    <Receipt className="h-3.5 w-3.5" /> Invoice Resmi
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleDownloadLatestPdf}
                     className="inline-flex items-center gap-1 rounded-lg border border-[#E8DFD7] bg-[#FAF7F4] px-2.5 py-1 text-[11px] font-semibold text-[#463735] hover:bg-[#EFE6DC]"
                   >
@@ -395,6 +406,13 @@ export function AdminPosTreatmentPage() {
           )}
         </section>
       </div>
+
+      <InvoiceModal
+        open={invoiceOpen}
+        onClose={() => setInvoiceOpen(false)}
+        booking={activeBooking ?? null}
+        invoice={activeBooking ? buildInvoiceForBooking(activeBooking.id) : null}
+      />
     </>
   );
 }

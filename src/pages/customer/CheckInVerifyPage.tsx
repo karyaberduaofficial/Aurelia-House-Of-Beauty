@@ -1,14 +1,16 @@
 import { Link, useParams } from 'react-router-dom';
-import { Calendar, CheckCircle2, Clock, MapPin, ShieldCheck, User } from 'lucide-react';
+import { Calendar, CalendarPlus, CheckCircle2, Clock, Download, MapPin, ShieldCheck, User } from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
 import { useAuth } from '../../store/AuthContext';
 import { formatIdr } from '../../utils/format';
+import { buildGoogleCalendarTemplateUrl } from '../../utils/googleCalendarLink';
+import { downloadBookingPassPdf } from '../../utils/pdfReport';
 import { bookingStatusTone, StatusBadge } from '../../components/ui/StatusBadge';
 import { QrCodeSvg } from '../../components/ui/QrCodeSvg';
 
 export function CheckInVerifyPage() {
   const { bookingCode } = useParams<{ bookingCode: string }>();
-  const { bookings, services, updateBookingStatus } = useBeautyFlow();
+  const { settings, bookings, services, updateBookingStatus } = useBeautyFlow();
   const { user } = useAuth();
 
   const normalized = (bookingCode ?? '').trim().toUpperCase();
@@ -136,6 +138,32 @@ export function CheckInVerifyPage() {
                 </p>
               </div>
             )}
+
+            <div className="grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() =>
+                  downloadBookingPassPdf(
+                    booking,
+                    serviceNames,
+                    settings.brandName,
+                    settings.address,
+                    `${typeof window !== 'undefined' ? window.location.origin : 'https://aurelia-house-of-beauty.vercel.app'}/checkin/${booking.bookingCode}`
+                  )
+                }
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#B97883] px-4 text-xs font-semibold text-white hover:bg-[#A46570]"
+              >
+                <Download className="h-3.5 w-3.5" /> Unduh Bukti Booking + QR (PDF)
+              </button>
+              <a
+                href={buildGoogleCalendarTemplateUrl(booking, serviceNames, settings.address)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#D8CAC0] bg-white px-4 text-xs font-semibold text-[#463735] hover:bg-[#FAF7F4]"
+              >
+                <CalendarPlus className="h-3.5 w-3.5 text-[#B97883]" /> Tambah ke Google Calendar
+              </a>
+            </div>
 
             <div className="flex flex-wrap justify-between gap-2 pt-2 text-xs">
               <Link to="/portal" className="font-semibold text-[#B97883] hover:underline">
