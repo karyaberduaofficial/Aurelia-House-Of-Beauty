@@ -1,41 +1,89 @@
-import { useState } from 'react';
-import { Compass, ExternalLink, MapPin, Phone, Clock, Car, Info, Send } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Car,
+  CheckCheck,
+  Clock,
+  ExternalLink,
+  Info,
+  Loader2,
+  MapPin,
+  Phone,
+  RefreshCw,
+  Send,
+} from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
+import { useAuth } from '../../store/AuthContext';
 import type { RoomFacility } from '../../types/domain';
 import { buildWhatsAppUrl } from '../../utils/format';
 import { StatusBadge } from '../../components/ui/StatusBadge';
+import { Panorama360Viewer } from '../../components/facilities/Panorama360Viewer';
+import { LocationMap } from '../../components/facilities/LocationMap';
 
 export function FacilitiesLocationPage() {
-  const { rooms, settings, submitCustomerQuestion, qaList } = useBeautyFlow();
+  const {
+    rooms,
+    settings,
+    qaList,
+    activeCustomerThreadId,
+    isStaffTyping,
+    sendCustomerChatMessage,
+    retryCustomerChatMessage,
+  } = useBeautyFlow();
+  const { user } = useAuth();
+
   const activeRooms = rooms.filter((r) => r.active);
-  const [selectedRoom, setSelectedRoom] = useState<RoomFacility>(activeRooms[0]);
-  const [panOffset, setPanOffset] = useState(50);
-  const [activeHotspot, setActiveHotspot] = useState<string | null>(null);
+  const [selectedRoom, setSelectedRoom] = useState<RoomFacility>(activeRooms[1] ?? activeRooms[0]);
   const [quickQuestion, setQuickQuestion] = useState('');
+  const [sending, setSending] = useState(false);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
+
+  const activeThread = qaList.find((q) => q.id === activeCustomerThreadId) ?? qaList[0];
+
+  useEffect(() => {
+    const el = chatScrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [activeThread?.messages.length, isStaffTyping]);
+
+  const handleSelectRoomById = (roomId: string) => {
+    const found = activeRooms.find((r) => r.id === roomId);
+    if (found) setSelectedRoom(found);
+  };
 
   const waUrl = buildWhatsAppUrl(
     settings.whatsappAdminNumber,
     `Halo Admin ${settings.brandName}, saya ingin bertanya mengenai lokasi dan fasilitas salon di Bukit Cimanggu.`
   );
 
-  const sampleThread = qaList[2] ?? qaList[0];
+  const handleSendEmbeddedChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = quickQuestion.trim();
+    if (!trimmed || sending) return;
+    setQuickQuestion('');
+    setSending(true);
+    await sendCustomerChatMessage(
+      user?.name ?? 'Pelanggan Aurelia',
+      user?.email ?? 'Sesi Website',
+      'Tanya Fasilitas & Lokasi',
+      trimmed
+    );
+    setSending(false);
+  };
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:py-10">
-      {/* Room Tour Header (Matches Screen 04 Top) */}
       <div>
         <p className="text-[11px] font-semibold tracking-[0.16em] text-[#B97883] uppercase">
-          GALERI FASILITAS &amp; VIRTUAL ROOM TOUR
+          GALERI FASILITAS &amp; EKSPLORASI 360 DERAJAT
         </p>
         <h1 className="font-editorial mt-1 text-3xl font-semibold text-[#463735] sm:text-4xl">
-          Suasana Ruangan &amp; Virtual Room Tour
+          Suasana Ruangan &amp; Virtual Room Tour 360°
         </h1>
         <p className="mt-1 text-sm text-[#7C6B68]">
-          Jelajahi area salon dan ruang wellness kami sebelum berkunjung. Media tidak menampilkan wajah pelanggan.
+          Putar ruangan ke segala arah dengan mouse atau sentuhan jari, perbesar tampilan, dan klik titik navigasi untuk berpindah antar ruangan.
         </p>
       </div>
 
-      {/* Room Filter Tabs */}
+      {/* Room Selector Tabs — All 7 Rooms Have Dedicated 360° Panorama */}
       <div className="mt-5 flex flex-wrap gap-2" role="tablist" aria-label="Pilih area ruangan salon">
         {activeRooms.map((room) => {
           const active = room.id === selectedRoom.id;
@@ -45,11 +93,7 @@ export function FacilitiesLocationPage() {
               type="button"
               role="tab"
               aria-selected={active}
-              onClick={() => {
-                setSelectedRoom(room);
-                setActiveHotspot(null);
-                setPanOffset(50);
-              }}
+              onClick={() => setSelectedRoom(room)}
               className={`min-h-[38px] rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
                 active
                   ? 'border-[#B97883] bg-[#B97883] text-white'
@@ -62,90 +106,39 @@ export function FacilitiesLocationPage() {
         })}
       </div>
 
-      {/* 360° Interactive Viewer + Side Thumbnails */}
+      {/* Real WebGL 360° Spherical Panorama Viewer + Room Cards */}
       <div className="mt-6 grid gap-6 lg:grid-cols-12">
-        <div className="overflow-hidden rounded-2xl border border-[#E8DFD7] bg-white lg:col-span-8">
-          <div className="relative aspect-[16/9] overflow-hidden bg-[#EFE6DC]">
-            <img
-              src={selectedRoom.image}
-              alt={`${selectedRoom.name} — ${selectedRoom.imageLabel}`}
-              style={{ objectPosition: `${panOffset}% 50%` }}
-              className="h-full w-full scale-[1.08] object-cover transition-all duration-300"
-            />
-            <span className="absolute top-3 left-3 rounded-full bg-white/95 px-3 py-1 text-[11px] font-semibold text-[#463735] shadow-xs">
-              {selectedRoom.imageLabel}
-            </span>
-
-            {selectedRoom.has360Preview && (
-              <span className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-full bg-[#463735]/85 px-3 py-1 text-[11px] font-semibold text-white">
-                <Compass className="h-3.5 w-3.5 text-[#E8C9C9]" />
-                360° Tour Preview
-              </span>
-            )}
-
-            {/* Interactive Hotspots */}
-            {selectedRoom.hotspots.map((hs) => (
-              <button
-                key={hs.label}
-                type="button"
-                onClick={() => setActiveHotspot(activeHotspot === hs.label ? null : hs.label)}
-                style={{ left: `${hs.x}%`, top: `${hs.y}%` }}
-                aria-label={`Info fasilitas: ${hs.label}`}
-                className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-[#B97883] p-2 text-white shadow-md transition-transform hover:scale-110"
-              >
-                <span className="block h-2 w-2 rounded-full bg-white" />
-              </button>
-            ))}
-
-            {activeHotspot && (
-              <div className="absolute inset-x-4 bottom-4 rounded-xl border border-[#E8DFD7] bg-white/95 p-3 text-xs shadow-lg">
-                <p className="font-bold text-[#463735]">{activeHotspot}</p>
-                <p className="mt-0.5 text-[#6B5A57]">
-                  {selectedRoom.hotspots.find((h) => h.label === activeHotspot)?.detail}
-                </p>
-              </div>
-            )}
-          </div>
-
-          {selectedRoom.has360Preview && (
-            <div className="flex items-center gap-3 border-t border-[#EFE6DC] bg-[#FAF7F4] px-4 py-2.5 text-xs">
-              <label htmlFor="pan-360" className="font-medium text-[#6B5A57] whitespace-nowrap">
-                Geser Sudut Pandang 360°
-              </label>
-              <input
-                id="pan-360"
-                type="range"
-                min={10}
-                max={90}
-                value={panOffset}
-                onChange={(e) => setPanOffset(Number(e.target.value))}
-                className="w-full accent-[#B97883]"
-              />
-            </div>
-          )}
+        <div className="overflow-hidden rounded-2xl border border-[#E8DFD7] bg-white shadow-xs lg:col-span-8">
+          <Panorama360Viewer
+            room={selectedRoom}
+            allRooms={activeRooms}
+            onSelectRoom={handleSelectRoomById}
+          />
         </div>
 
-        {/* Right side: Room Thumbnails & Facility Info */}
+        {/* Right: Room Switcher Cards & Facility Info */}
         <div className="flex flex-col gap-3 lg:col-span-4">
-          <div className="grid grid-cols-3 gap-2.5 lg:grid-cols-1">
-            {activeRooms.slice(3, 6).map((room) => (
+          <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto pr-0.5">
+            {activeRooms.map((room) => (
               <button
                 key={room.id}
                 type="button"
                 onClick={() => setSelectedRoom(room)}
                 className={`flex items-center gap-3 overflow-hidden rounded-xl border bg-white p-2 text-left transition-colors ${
-                  selectedRoom.id === room.id ? 'border-[#B97883] bg-[#F7ECEE]/30' : 'border-[#E8DFD7] hover:bg-[#FAF7F4]'
+                  selectedRoom.id === room.id
+                    ? 'border-[#B97883] bg-[#F7ECEE]/45'
+                    : 'border-[#E8DFD7] hover:bg-[#FAF7F4]'
                 }`}
               >
                 <img
                   src={room.image}
                   alt={room.name}
                   loading="lazy"
-                  className="h-14 w-20 shrink-0 rounded-lg object-cover"
+                  className="h-12 w-20 shrink-0 rounded-lg object-cover"
                 />
                 <div className="min-w-0">
                   <p className="truncate text-xs font-semibold text-[#463735]">{room.name}</p>
-                  <p className="text-[10.5px] text-[#7C6B68]">Ilustrasi · Klik tinjau</p>
+                  <p className="text-[10.5px] text-[#7C6B68]">Tampilan 360° Interaktif</p>
                 </div>
               </button>
             ))}
@@ -154,7 +147,7 @@ export function FacilitiesLocationPage() {
           <div className="flex-1 rounded-2xl border border-[#E8DFD7] bg-white p-4 text-xs leading-relaxed">
             <h2 className="text-sm font-bold text-[#463735]">{selectedRoom.name}</h2>
             <p className="mt-1 text-[#6B5A57]">{selectedRoom.description}</p>
-            <h3 className="mt-3 font-semibold text-[#463735]">Fasilitas Tersedia:</h3>
+            <h3 className="mt-3 font-semibold text-[#463735]">Fasilitas Ruangan:</h3>
             <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[#6B5A57]">
               {selectedRoom.facilities.map((f) => (
                 <li key={f}>{f}</li>
@@ -167,45 +160,36 @@ export function FacilitiesLocationPage() {
         </div>
       </div>
 
-      {/* Bottom Split: Bukit Cimanggu Map + Embedded Q&A Panel (Matches Screen 04 Bottom) */}
+      {/* Bottom Split: REAL Interactive Leaflet Map + Synchronized Live Q&A Chat */}
       <div className="mt-8 grid gap-6 lg:grid-cols-12">
         <section className="rounded-2xl border border-[#E8DFD7] bg-white p-5 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-editorial text-2xl font-semibold text-[#463735]">
-              Lokasi Salon — {settings.locationArea}
-            </h2>
-            {!settings.coordinatesVerified && (
-              <StatusBadge tone="amber">Koordinat Simulasi · Wajib Verifikasi Owner</StatusBadge>
-            )}
+            <div>
+              <h2 className="font-editorial text-2xl font-semibold text-[#463735]">
+                Lokasi Salon — {settings.locationArea}
+              </h2>
+              <p className="text-[11px] text-[#7C6B68]">
+                Klik marker untuk detail lokasi, geser peta, atau gunakan tombol zoom (+/-)
+              </p>
+            </div>
+            <StatusBadge tone="green">Peta Interaktif</StatusBadge>
           </div>
 
-          {/* Clean stylized map card (never publishes unverified fake coordinates as final) */}
-          <div className="relative mt-4 flex h-48 flex-col items-center justify-center overflow-hidden rounded-xl border border-[#E8DFD7] bg-[#F5F1EB] p-4 text-center">
-            <div
-              className="pointer-events-none absolute inset-0 opacity-35"
-              style={{
-                backgroundImage:
-                  'linear-gradient(to right, #D8CAC0 1px, transparent 1px), linear-gradient(to bottom, #D8CAC0 1px, transparent 1px)',
-                backgroundSize: '28px 28px',
-              }}
+          <div className="mt-4">
+            <LocationMap
+              brandName={settings.brandName}
+              address={settings.address}
+              hoursWeekday={settings.operatingHoursWeekday}
+              hoursSunday={settings.operatingHoursSunday}
+              latitude={settings.latitude}
+              longitude={settings.longitude}
             />
-            <div className="relative z-10 flex flex-col items-center">
-              <span className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-[#B97883] text-white shadow-md">
-                <MapPin className="h-5 w-5" />
-              </span>
-              <p className="mt-2 text-sm font-bold text-[#463735]">Bukit Cimanggu, Tanah Sareal, Kota Bogor</p>
-              <span className="mt-1 rounded-full border border-[#E8DFD7] bg-white/95 px-3 py-0.5 text-[11px] text-[#7C6B68]">
-                {settings.coordinatesVerified
-                  ? 'Koordinat Terverifikasi Owner'
-                  : 'Area Simulasi — Pin koordinat akurat diaktifkan setelah verifikasi Owner'}
-              </span>
-            </div>
           </div>
 
           <div className="mt-4 space-y-2 text-xs text-[#6B5A57]">
             <p className="flex items-start gap-2">
               <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#B97883]" />
-              <span>{settings.addressExample}</span>
+              <span>{settings.address}</span>
             </p>
             <p className="flex items-center gap-2">
               <Clock className="h-4 w-4 shrink-0 text-[#B97883]" />
@@ -215,7 +199,7 @@ export function FacilitiesLocationPage() {
             </p>
             <p className="flex items-center gap-2">
               <Car className="h-4 w-4 shrink-0 text-[#B97883]" />
-              <span>Info Parkir: Area parkir ruko Bukit Cimanggu City tersedia untuk mobil &amp; motor (Simulasi).</span>
+              <span>Info Parkir: Area parkir ruko Bukit Cimanggu City tersedia untuk kendaraan roda dua &amp; roda empat.</span>
             </p>
           </div>
 
@@ -241,24 +225,29 @@ export function FacilitiesLocationPage() {
           </div>
           <p className="mt-2 flex items-center gap-1.5 text-[11px] text-[#7C6B68]">
             <Info className="h-3.5 w-3.5 shrink-0" />
-            Tombol WhatsApp membuka aplikasi eksternal ({settings.whatsappIsDummy ? 'Nomor Dummy Simulasi' : 'Nomor Resmi'}) dan tidak otomatis menjadi tiket Q&amp;A website.
+            Percakapan WhatsApp berlangsung di aplikasi eksternal; untuk riwayat tercatat di website, gunakan panel Tanya Staf di samping.
           </p>
         </section>
 
-        {/* Embedded Q&A Preview Box */}
-        <section className="flex flex-col overflow-hidden rounded-2xl border border-[#E8DFD7] bg-white lg:col-span-5">
+        {/* Embedded Synchronized Live Chat Box */}
+        <section className="flex h-[540px] flex-col overflow-hidden rounded-2xl border border-[#E8DFD7] bg-white lg:col-span-5">
           <div className="flex items-center justify-between bg-[#463735] px-5 py-3.5 text-white">
             <div>
-              <h2 className="text-sm font-semibold">Tanya Staf {settings.brandName.split(' ')[0]}</h2>
+              <h2 className="text-sm font-semibold">Tanya Staf Aurelia</h2>
               <p className="text-[11px] text-[#E8DFD7]">
-                Jam layanan: {settings.qaServiceHours} · Est. {settings.qaEstimatedResponse}
+                Jam layanan: {settings.qaServiceHours} · {settings.qaEstimatedResponse}
               </p>
             </div>
-            <StatusBadge tone="rose">{sampleThread.status}</StatusBadge>
+            <StatusBadge tone="rose">{activeThread?.status ?? 'Online'}</StatusBadge>
           </div>
 
-          <div className="flex-1 space-y-3 bg-[#FAF7F4] p-4">
-            {sampleThread.messages.map((m) => (
+          <div
+            ref={chatScrollRef}
+            role="log"
+            aria-live="polite"
+            className="flex-1 space-y-3 overflow-y-auto bg-[#FAF7F4] p-4"
+          >
+            {activeThread?.messages.map((m) => (
               <div
                 key={m.id}
                 className={`rounded-2xl p-3 text-xs leading-relaxed ${
@@ -271,17 +260,35 @@ export function FacilitiesLocationPage() {
                   {m.senderName} · {m.timestamp}
                 </p>
                 <p>{m.text}</p>
+                {m.senderRole === 'customer' && (
+                  <div className="mt-1 flex justify-end text-[10px]">
+                    {m.deliveryStatus === 'failed' && m.clientMessageId ? (
+                      <button
+                        type="button"
+                        onClick={() => retryCustomerChatMessage(activeThread.id, m.clientMessageId!)}
+                        className="inline-flex items-center gap-1 font-semibold text-[#A83A4A]"
+                      >
+                        <RefreshCw className="h-2.5 w-2.5" /> Coba Lagi
+                      </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-0.5 text-[#2F7D57]">
+                        <CheckCheck className="h-2.5 w-2.5" /> Dibaca
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             ))}
+            {isStaffTyping && (
+              <div className="mr-6 inline-flex items-center gap-2 rounded-2xl border border-[#E8DFD7] bg-white px-3.5 py-2.5 text-xs text-[#7C6B68]">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#B97883]" />
+                Staf Aurelia sedang mengetik...
+              </div>
+            )}
           </div>
 
           <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!quickQuestion.trim()) return;
-              const res = submitCustomerQuestion('Pengunjung Halaman Lokasi', 'Sesi Website', 'Tanya Fasilitas & Lokasi', quickQuestion);
-              if (res.ok) setQuickQuestion('');
-            }}
+            onSubmit={handleSendEmbeddedChat}
             className="flex items-center gap-2 border-t border-[#EFE6DC] bg-white p-3.5"
           >
             <label htmlFor="quick-qa" className="sr-only">
@@ -292,15 +299,19 @@ export function FacilitiesLocationPage() {
               type="text"
               value={quickQuestion}
               onChange={(e) => setQuickQuestion(e.target.value)}
-              placeholder="Tulis pertanyaan layanan atau ruangan..."
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && e.nativeEvent.isComposing) e.preventDefault();
+              }}
+              placeholder="Tulis pertanyaan layanan, lokasi, atau ruangan..."
               className="min-h-[42px] flex-1 rounded-xl border border-[#E8DFD7] px-3 text-xs text-[#463735]"
             />
             <button
               type="submit"
-              aria-label="Kirim pertanyaan ke inbox staf"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[#B97883] text-white hover:bg-[#A46570]"
+              disabled={sending || !quickQuestion.trim()}
+              aria-label="Kirim pertanyaan ke staf"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[#B97883] text-white hover:bg-[#A46570] disabled:opacity-50"
             >
-              <Send className="h-4 w-4" />
+              {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
             </button>
           </form>
         </section>

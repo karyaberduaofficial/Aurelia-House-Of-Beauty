@@ -1,22 +1,37 @@
-import React, { useState } from 'react';
-import { Download, FileText, Plus } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Download, Eye, FileText, Plus } from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
 import { formatIdr } from '../../utils/format';
 import { downloadCsv } from '../../utils/exportCsv';
+import { buildOwnerReportPdfDoc, downloadOwnerReportPdf } from '../../utils/pdfReport';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 
+const TOP_SERVICES = [
+  { name: 'Hydrating Facial', count: 56, revenue: 18200000, pct: 92, color: 'bg-[#B97883]' },
+  { name: 'Full Hair Color', count: 18, revenue: 15300000, pct: 78, color: 'bg-[#B97883]' },
+  { name: 'Haircut & Styling', count: 64, revenue: 11840000, pct: 62, color: 'bg-[#C9AE83]' },
+  { name: 'Gel Polish & Nail Art', count: 52, revenue: 9620000, pct: 50, color: 'bg-[#C9AE83]' },
+];
+
 export function OwnerBiDashboardPage() {
-  const { staff, expenses, approvals, transactions, resolveApproval, addExpense, notify } =
+  const { settings, staff, expenses, approvals, transactions, resolveApproval, addExpense, notify } =
     useBeautyFlow();
 
   const [categoryFilter, setCategoryFilter] = useState('Semua Kategori');
   const [paymentFilter, setPaymentFilter] = useState('Semua Pembayaran');
   const [expenseOpen, setExpenseOpen] = useState(false);
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
   const [expCategory, setExpCategory] = useState('Bahan Treatment');
   const [expDesc, setExpDesc] = useState('');
   const [expAmount, setExpAmount] = useState(1250000);
   const [expRef, setExpRef] = useState('NOTA-2026-129');
+
+  useEffect(() => {
+    return () => {
+      if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl);
+    };
+  }, [pdfPreviewUrl]);
 
   const extraTxRevenue = transactions.reduce((sum, t) => sum + t.netPaid, 0);
   const grossSales = 84500000 + extraTxRevenue;
@@ -28,23 +43,49 @@ export function OwnerBiDashboardPage() {
   const operatingProfit = netRevenue - approvedExpenses;
   const marginPct = Math.round((operatingProfit / Math.max(1, netRevenue)) * 1000) / 10;
 
+  const pdfPayload = {
+    brandName: settings.brandName,
+    address: settings.address,
+    periodLabel: '1–26 Desember 2026',
+    categoryFilter,
+    paymentFilter,
+    grossSales,
+    discountAndRefund,
+    netRevenue,
+    approvedExpenses,
+    operatingProfit,
+    marginPct,
+    topServices: TOP_SERVICES.map((s) => ({ name: s.name, count: s.count, revenue: s.revenue })),
+    staff,
+    expenses,
+  };
+
   const handleExportCsv = () => {
     downloadCsv(
       'aurelia-owner-laporan-des-2026.csv',
       ['Metrik', 'Periode', 'Nilai (IDR)', 'Catatan'],
       [
-        ['Gross Sales', '1-26 Des 2026', grossSales, 'Data Simulasi'],
-        ['Diskon & Refund', '1-26 Des 2026', -discountAndRefund, 'Voucher & Refund'],
-        ['Net Revenue', '1-26 Des 2026', netRevenue, 'Pendapatan Bersih'],
+        ['Gross Sales', '1-26 Des 2026', grossSales, 'Total penjualan layanan dan produk'],
+        ['Diskon & Refund', '1-26 Des 2026', -discountAndRefund, 'Voucher, poin loyalty & pengembalian dana'],
+        ['Net Revenue', '1-26 Des 2026', netRevenue, 'Pendapatan bersih operasional'],
         ['Biaya Operasional', '1-26 Des 2026', approvedExpenses, 'Disetujui Owner'],
-        ['Laba Operasional', '1-26 Des 2026', operatingProfit, 'Bukan laporan akuntansi resmi'],
+        ['Laba Operasional', '1-26 Des 2026', operatingProfit, 'Estimasi operasional salon'],
       ]
     );
     notify('success', 'Laporan CSV Owner berhasil diunduh.');
   };
 
   const handleExportPdf = () => {
-    window.print();
+    downloadOwnerReportPdf(pdfPayload);
+    notify('success', 'Laporan PDF A4 berhasil dibuat dan diunduh dengan tata letak rapi.');
+  };
+
+  const handleOpenPdfPreview = () => {
+    if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl);
+    const doc = buildOwnerReportPdfDoc(pdfPayload);
+    const blob = doc.output('blob');
+    const url = URL.createObjectURL(blob);
+    setPdfPreviewUrl(url);
   };
 
   const handleAddExpense = (e: React.FormEvent) => {
@@ -62,7 +103,7 @@ export function OwnerBiDashboardPage() {
             Owner Business Intelligence — Keuangan &amp; P&amp;L Operasional
           </h1>
           <p className="text-xs text-[#7C6B68]">
-            Bukit Cimanggu, Bogor · Data Simulasi · Definisi metrik konsisten antara dashboard dan ekspor
+            Bukit Cimanggu, Kota Bogor · Periode Des 2026 · Metrik konsisten antara dashboard dan ekspor PDF/CSV
           </p>
         </div>
 
@@ -105,23 +146,30 @@ export function OwnerBiDashboardPage() {
           </button>
           <button
             type="button"
+            onClick={handleOpenPdfPreview}
+            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-[#E8DFD7] bg-white px-3 text-xs font-semibold hover:bg-[#FAF7F4]"
+          >
+            <Eye className="h-3.5 w-3.5 text-[#B97883]" /> Preview PDF
+          </button>
+          <button
+            type="button"
             onClick={handleExportPdf}
             className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-[#B97883] px-3.5 text-xs font-semibold text-white hover:bg-[#A46570]"
           >
-            <FileText className="h-3.5 w-3.5" /> Export PDF
+            <FileText className="h-3.5 w-3.5" /> Unduh PDF
           </button>
         </div>
       </header>
 
       <div className="space-y-5 p-6">
-        {/* 5 Financial KPI Cards (Matches Screen 11) */}
+        {/* 5 Financial KPI Cards */}
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
           <div className="rounded-xl border border-[#E8DFD7] bg-white p-4">
             <div className="flex items-center justify-between text-[11px] text-[#7C6B68]">
               <span>Gross Sales</span>
               <StatusBadge tone="green">+12,4%</StatusBadge>
             </div>
-            <p className="mt-1.5 text-xl font-bold text-[#463735]">{formatIdr(grossSales)}</p>
+            <p className="mt-1.5 tabular-nums text-xl font-bold text-[#463735]">{formatIdr(grossSales)}</p>
             <p className="mt-0.5 text-[10.5px] text-[#7C6B68]">312+ transaksi terverifikasi</p>
           </div>
 
@@ -130,7 +178,7 @@ export function OwnerBiDashboardPage() {
               <span>Diskon &amp; Refund</span>
               <StatusBadge tone="neutral">5,0%</StatusBadge>
             </div>
-            <p className="mt-1.5 text-xl font-bold text-[#463735]">-{formatIdr(discountAndRefund)}</p>
+            <p className="mt-1.5 tabular-nums text-xl font-bold text-[#463735]">-{formatIdr(discountAndRefund)}</p>
             <p className="mt-0.5 text-[10.5px] text-[#7C6B68]">Voucher Rp3,4 jt · Refund Rp850 rb</p>
           </div>
 
@@ -139,7 +187,7 @@ export function OwnerBiDashboardPage() {
               <span>Net Revenue</span>
               <StatusBadge tone="green">+11,8%</StatusBadge>
             </div>
-            <p className="mt-1.5 text-xl font-bold text-[#463735]">{formatIdr(netRevenue)}</p>
+            <p className="mt-1.5 tabular-nums text-xl font-bold text-[#463735]">{formatIdr(netRevenue)}</p>
             <p className="mt-0.5 text-[10.5px] text-[#7C6B68]">QRIS 54% · VA 26% · Tunai/EDC 20%</p>
           </div>
 
@@ -148,7 +196,7 @@ export function OwnerBiDashboardPage() {
               <span>Biaya Operasional</span>
               <StatusBadge tone="neutral">{Math.round((approvedExpenses / netRevenue) * 100)}%</StatusBadge>
             </div>
-            <p className="mt-1.5 text-xl font-bold text-[#463735]">{formatIdr(approvedExpenses)}</p>
+            <p className="mt-1.5 tabular-nums text-xl font-bold text-[#463735]">{formatIdr(approvedExpenses)}</p>
             <p className="mt-0.5 text-[10.5px] text-[#7C6B68]">Bahan, utilitas &amp; biaya disetujui</p>
           </div>
 
@@ -157,14 +205,14 @@ export function OwnerBiDashboardPage() {
               <span>Laba Operasional</span>
               <StatusBadge tone="green">Margin {marginPct}%</StatusBadge>
             </div>
-            <p className="mt-1.5 text-xl font-bold text-[#B97883]">{formatIdr(operatingProfit)}</p>
+            <p className="mt-1.5 tabular-nums text-xl font-bold text-[#B97883]">{formatIdr(operatingProfit)}</p>
             <p className="mt-0.5 text-[10px] text-[#7C6B68]">
               Estimasi operasional; bukan pengganti laporan akuntansi resmi
             </p>
           </div>
         </section>
 
-        {/* Middle Charts Row (Matches Screen 11) */}
+        {/* Middle Charts Row */}
         <div className="grid gap-5 xl:grid-cols-12">
           <section className="rounded-2xl border border-[#E8DFD7] bg-white p-5 xl:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -257,22 +305,19 @@ export function OwnerBiDashboardPage() {
           </section>
         </div>
 
-        {/* Bottom 3 Cards: Top Services + Staff Normalized Performance + Owner Approval Queue */}
+        {/* Bottom 3 Cards */}
         <div className="grid gap-5 xl:grid-cols-3">
           <section className="rounded-2xl border border-[#E8DFD7] bg-white p-5">
             <h2 className="text-sm font-bold text-[#463735]">Performa Layanan Teratas</h2>
             <p className="text-[11px] text-[#7C6B68]">Kontribusi omzet &amp; jumlah treatment</p>
             <div className="mt-4 space-y-3 text-xs">
-              {[
-                { name: 'Hydrating Facial (56x)', rev: 'Rp18.200.000', pct: 92, color: 'bg-[#B97883]' },
-                { name: 'Full Hair Color (18x)', rev: 'Rp15.300.000', pct: 78, color: 'bg-[#B97883]' },
-                { name: 'Haircut & Styling (64x)', rev: 'Rp11.840.000', pct: 62, color: 'bg-[#C9AE83]' },
-                { name: 'Gel Polish & Nail Art (52x)', rev: 'Rp9.620.000', pct: 50, color: 'bg-[#C9AE83]' },
-              ].map((row) => (
+              {TOP_SERVICES.map((row) => (
                 <div key={row.name}>
                   <div className="flex justify-between">
-                    <span>{row.name}</span>
-                    <strong>{row.rev}</strong>
+                    <span>
+                      {row.name} ({row.count}x)
+                    </span>
+                    <strong className="tabular-nums">{formatIdr(row.revenue)}</strong>
                   </div>
                   <div className="mt-1 h-2 overflow-hidden rounded-full bg-[#F5EFE9]">
                     <div className={`h-full rounded-full ${row.color}`} style={{ width: `${row.pct}%` }} />
@@ -419,6 +464,41 @@ export function OwnerBiDashboardPage() {
             Simpan Pengeluaran
           </button>
         </form>
+      </ModalDialog>
+
+      {/* PDF Document Preview Modal */}
+      <ModalDialog
+        open={Boolean(pdfPreviewUrl)}
+        onClose={() => setPdfPreviewUrl(null)}
+        title="Pratinjau Laporan Operasional PDF (A4)"
+        subtitle="Tata letak halaman dengan margin aman, header & footer otomatis, dan tabel bebas tabrakan"
+        maxWidthClass="max-w-4xl"
+      >
+        {pdfPreviewUrl && (
+          <div className="space-y-3">
+            <iframe
+              src={pdfPreviewUrl}
+              title="Pratinjau Laporan Operasional A4 PDF"
+              className="h-[65vh] w-full rounded-xl border border-[#E8DFD7] bg-[#F5F2EE]"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPdfPreviewUrl(null)}
+                className="rounded-xl border border-[#E8DFD7] bg-white px-4 py-2 text-xs font-semibold text-[#463735]"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                onClick={handleExportPdf}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#B97883] px-4 py-2 text-xs font-semibold text-white hover:bg-[#A46570]"
+              >
+                <Download className="h-3.5 w-3.5" /> Unduh File PDF
+              </button>
+            </div>
+          </div>
+        )}
       </ModalDialog>
     </>
   );

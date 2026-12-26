@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   INITIAL_APPROVALS,
   INITIAL_AUDIT_LOGS,
@@ -28,12 +28,14 @@ import type {
   ConsultationRecord,
   ExpenseRecord,
   GoLiveCheckItem,
+  GoLiveStatus,
   InventoryProduct,
   LoyaltyAccount,
   OwnerApprovalItem,
   PosOrderItem,
   PurchaseOrder,
   QaConversation,
+  QaMessage,
   QaStatus,
   ReviewItem,
   RoomFacility,
@@ -45,8 +47,9 @@ import type {
   UserRole,
   VoucherItem,
 } from '../types/domain';
-import { formatTimeNowWib, hasTimeOverlap } from '../utils/format';
+import { formatIdr, formatTimeNowWib, hasTimeOverlap } from '../utils/format';
 import { createIdempotencyKey, hasPermission, sanitizePlainText } from '../utils/security';
+import { useAuth } from './AuthContext';
 
 export interface ToastMessage {
   id: string;
@@ -69,11 +72,7 @@ interface CreateBookingInput {
 }
 
 interface BeautyFlowContextValue {
-  role: UserRole;
-  setRole: (role: UserRole) => void;
   isOffline: boolean;
-  simulatedOffline: boolean;
-  setSimulatedOffline: (v: boolean) => void;
   settings: BusinessSettings;
   updateSettings: (patch: Partial<BusinessSettings>) => void;
   services: ServiceItem[];
@@ -106,8 +105,11 @@ interface BeautyFlowContextValue {
   }) => { ok: boolean; transaction?: TransactionRecord; error?: string };
   requestRefundOrVoid: (receiptNo: string, amount: number, reason: string) => void;
   qaList: QaConversation[];
-  submitCustomerQuestion: (customerName: string, contact: string, topic: string, message: string) => { ok: boolean; error?: string };
-  replyQaConversation: (qaId: string, replyText: string) => void;
+  activeCustomerThreadId: string;
+  isStaffTyping: boolean;
+  sendCustomerChatMessage: (customerName: string, contact: string, topic: string, text: string) => Promise<{ ok: boolean; error?: string }>;
+  retryCustomerChatMessage: (threadId: string, clientMessageId: string) => Promise<void>;
+  replyQaConversation: (qaId: string, replyText: string, senderOverride?: string) => void;
   assignQaStaff: (qaId: string, staffId: string, status?: QaStatus) => void;
   toggleQaSpam: (qaId: string) => void;
   inventory: InventoryProduct[];
@@ -128,7 +130,7 @@ interface BeautyFlowContextValue {
   resolveApproval: (approvalId: string, decision: 'Approved' | 'Rejected') => void;
   auditLogs: AuditLogEntry[];
   goLiveChecks: GoLiveCheckItem[];
-  cycleGoLiveStatus: (id: string) => void;
+  setGoLiveItemStatus: (id: string, status: GoLiveStatus) => void;
   pushEnabled: boolean;
   enablePushNotifications: () => void;
   toasts: ToastMessage[];
@@ -136,20 +138,131 @@ interface BeautyFlowContextValue {
   notify: (tone: ToastMessage['tone'], text: string) => void;
 }
 
+const GOLIVE_STORAGE_KEY = 'aurelia_golive_checks_v2';
+const QA_STORAGE_KEY = 'aurelia_qa_threads_v2';
+const BOOKINGS_STORAGE_KEY = 'aurelia_bookings_v2';
+
 const BeautyFlowContext = createContext<BeautyFlowContextValue | null>(null);
 
+function loadPersisted<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Generates an accurate, grounded, non-medical instant staff assistant reply
+ * based on the actual Aurelia catalog, pricing, hours, and booking rules.
+ */
+function buildInstantStaffReply(
+  text: string,
+  services: ServiceItem[],
+  settings: BusinessSettings
+): { staffName: string; staffId: string; reply: string } {
+  const lower = text.toLowerCase();
+
+  // Medical boundary safeguard
+  if (/(jerawat parah|infeksi|luka|eksim|dermatitis|obat|resep|diagnosa|diagnosis|dokter|hamil|sakit)/.test(lower)) {
+    return {
+      staffName: 'Zahra Amalia · Facial Therapist',
+      staffId: 'stf-zahra',
+      reply:
+        'Terima kasih sudah bertanya, Kak. Seluruh layanan di Aurelia House of Beauty bersifat perawatan kosmetik dan relaksasi non-medis, sehingga kami tidak memberikan diagnosis atau pengobatan medis. Untuk kondisi kulit atau kesehatan khusus, kami menyarankan berkonsultasi dengan dokter atau tenaga kesehatan terlebih dahulu sebelum treatment ya.',
+    };
+  }
+
+  // Match specific service mentioned in message
+  const matchedService = services.find((s) =>
+    lower.includes(s.name.toLowerCase()) ||
+    (s.id === 'svc-hydrating-facial' && lower.includes('facial')) ||
+    (s.id === 'svc-full-color' && (lower.includes('color') || lower.includes('warna') || lower.includes('cat rambut'))) ||
+    (s.id === 'svc-nail-art' && lower.includes('nail')) ||
+    (s.id === 'svc-gel-polish' && lower.includes('gel')) ||
+    (s.id === 'svc-lash-lift' && (lower.includes('lash') || lower.includes('bulu mata'))) ||
+    (s.id === 'svc-brow-shaping' && (lower.includes('brow') || lower.includes('alis'))) ||
+    (s.id === 'svc-body-massage' && (lower.includes('massage') || lower.includes('pijat'))) ||
+    (s.id === 'svc-haircut' && (lower.includes('potong') || lower.includes('haircut')))
+  );
+
+  if (matchedService) {
+    const priceStr = matchedService.isStartingPrice
+      ? `mulai ${formatIdr(matchedService.price)}`
+      : formatIdr(matchedService.price);
+    const staffMap: Record<string, { name: string; id: string }> = {
+      Hair: { name: 'Nadia Putri · Senior Hair Stylist', id: 'stf-nadia' },
+      'Hair Coloring': { name: 'Aisyah Rahma · Hair Colorist', id: 'stf-aisyah' },
+      Nail: { name: 'Keisha Maharani · Nail Artist', id: 'stf-keisha' },
+      Facial: { name: 'Zahra Amalia · Facial Therapist', id: 'stf-zahra' },
+      'Brow & Lash': { name: 'Citra Lestari · Lash & Brow Artist', id: 'stf-citra' },
+      'Body & Wellness': { name: 'Intan Permata · Wellness Therapist', id: 'stf-intan' },
+    };
+    const assigned = staffMap[matchedService.category] ?? { name: 'Tim Staf Aurelia', id: 'stf-nadia' };
+    return {
+      staffName: assigned.name,
+      staffId: assigned.id,
+      reply: `Halo Kak! Untuk layanan ${matchedService.name}, estimasi durasinya ${matchedService.durationMinutes} menit dengan harga ${priceStr}. ${matchedService.preparation} ${
+        matchedService.isStartingPrice
+          ? 'Estimasi harga final akan selalu kami konfirmasi dengan persetujuan Kakak sebelum treatment dimulai.'
+          : ''
+      } Kakak bisa langsung memesan slot melalui menu Booking ya.`,
+    };
+  }
+
+  if (/(lokasi|alamat|jam buka|operasional|buka|parkir|bogor|cimanggu)/.test(lower)) {
+    return {
+      staffName: 'Admin Aurelia',
+      staffId: 'stf-nadia',
+      reply: `Halo Kak! Kami berlokasi di ${settings.address}. Jam operasional kami ${settings.operatingHoursWeekday} dan ${settings.operatingHoursSunday}. Area parkir tersedia di depan ruko. Kakak juga bisa melihat peta interaktif di halaman Ruangan & Lokasi.`,
+    };
+  }
+
+  if (/(booking|pesan|jadwal|pilih staf|stylist|reschedule|batal|deposit)/.test(lower)) {
+    return {
+      staffName: 'Admin Aurelia',
+      staffId: 'stf-nadia',
+      reply: `Halo Kak! Pemesanan dilakukan di halaman Booking dengan memilih layanan, tanggal, dan slot waktu yang tersedia (tanpa pemilihan staf — salon menugaskan staf perempuan kompeten sesuai layanan dan jadwal). Pembatalan gratis maks. H-${settings.freeCancelHours} jam dan reschedule maks. H-${settings.maxRescheduleHours} jam.`,
+    };
+  }
+
+  if (/(harga|pricelist|biaya|tarif|promo|voucher)/.test(lower)) {
+    return {
+      staffName: 'Admin Aurelia',
+      staffId: 'stf-nadia',
+      reply:
+        'Halo Kak! Daftar harga lengkap tersedia di halaman Katalog Layanan (mulai Rp85.000 untuk Brow Shaping, Rp125.000 Hair Wash & Blow, Rp185.000 Haircut/Gel Polish, hingga Rp325.000 Hydrating Facial). Kakak juga dapat memanfaatkan kode voucher AURELIA10 atau FACIAL50 saat booking.',
+    };
+  }
+
+  return {
+    staffName: 'Zahra Amalia · Tim Staf Aurelia',
+    staffId: 'stf-zahra',
+    reply:
+      'Halo Kak, terima kasih telah menghubungi Aurelia House of Beauty! Pesan Kakak sudah kami terima di inbox staf. Ada layanan tertentu (Hair, Coloring, Nail, Facial, Brow & Lash, atau Wellness) yang ingin Kakak tanyakan estimasi durasi, harga, atau persiapannya?',
+  };
+}
+
 export function BeautyFlowProvider({ children }: { children: React.ReactNode }) {
-  const [role, setRoleState] = useState<UserRole>('customer');
-  const [browserOffline, setBrowserOffline] = useState<boolean>(
+  const { user } = useAuth();
+  const role: UserRole = user?.role ?? 'customer';
+
+  const [isOffline, setIsOffline] = useState<boolean>(
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
-  const [simulatedOffline, setSimulatedOffline] = useState(false);
   const [settings, setSettings] = useState<BusinessSettings>(INITIAL_SETTINGS);
   const [services, setServices] = useState<ServiceItem[]>(INITIAL_SERVICES);
   const [staff, setStaff] = useState<StaffProfile[]>(INITIAL_STAFF);
   const [rooms] = useState<RoomFacility[]>(INITIAL_ROOMS);
-  const [bookings, setBookings] = useState<BookingRecord[]>(INITIAL_BOOKINGS);
-  const [qaList, setQaList] = useState<QaConversation[]>(INITIAL_QA);
+  const [bookings, setBookings] = useState<BookingRecord[]>(() =>
+    loadPersisted(BOOKINGS_STORAGE_KEY, INITIAL_BOOKINGS)
+  );
+  const [qaList, setQaList] = useState<QaConversation[]>(() =>
+    loadPersisted(QA_STORAGE_KEY, INITIAL_QA)
+  );
+  const [isStaffTyping, setIsStaffTyping] = useState(false);
   const [inventory, setInventory] = useState<InventoryProduct[]>(INITIAL_INVENTORY);
   const [suppliers] = useState<Supplier[]>(INITIAL_SUPPLIERS);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(INITIAL_POS_ORDERS);
@@ -161,16 +274,18 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
   const [expenses, setExpenses] = useState<ExpenseRecord[]>(INITIAL_EXPENSES);
   const [approvals, setApprovals] = useState<OwnerApprovalItem[]>(INITIAL_APPROVALS);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(INITIAL_AUDIT_LOGS);
-  const [goLiveChecks, setGoLiveChecks] = useState<GoLiveCheckItem[]>(INITIAL_GOLIVE_CHECKS);
+  const [goLiveChecks, setGoLiveChecks] = useState<GoLiveCheckItem[]>(() =>
+    loadPersisted(GOLIVE_STORAGE_KEY, INITIAL_GOLIVE_CHECKS)
+  );
   const [pushEnabled, setPushEnabled] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const [lastQaTimestamp, setLastQaTimestamp] = useState<number>(0);
 
-  const isOffline = browserOffline || simulatedOffline;
+  const chatChannelRef = useRef<BroadcastChannel | null>(null);
+  const activeCustomerThreadId = 'qa-main-customer';
 
   useEffect(() => {
-    const onOnline = () => setBrowserOffline(false);
-    const onOffline = () => setBrowserOffline(true);
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     return () => {
@@ -178,6 +293,55 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       window.removeEventListener('offline', onOffline);
     };
   }, []);
+
+  // Persist bookings, Q&A threads, and Owner Go-Live checklist reliably
+  useEffect(() => {
+    try {
+      localStorage.setItem(GOLIVE_STORAGE_KEY, JSON.stringify(goLiveChecks));
+    } catch {
+      // ignore quota errors
+    }
+  }, [goLiveChecks]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(BOOKINGS_STORAGE_KEY, JSON.stringify(bookings));
+    } catch {
+      // ignore quota errors
+    }
+  }, [bookings]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(QA_STORAGE_KEY, JSON.stringify(qaList));
+    } catch {
+      // ignore quota errors
+    }
+  }, [qaList]);
+
+  // Cross-tab real-time chat sync (Customer tab <-> Admin/Staff tab)
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const ch = new BroadcastChannel('aurelia-qa-sync');
+    chatChannelRef.current = ch;
+    ch.onmessage = (ev) => {
+      if (ev.data?.type === 'QA_SYNC' && Array.isArray(ev.data.payload)) {
+        setQaList(ev.data.payload);
+      }
+    };
+    return () => {
+      ch.close();
+      chatChannelRef.current = null;
+    };
+  }, []);
+
+  const broadcastQa = (next: QaConversation[]) => {
+    try {
+      chatChannelRef.current?.postMessage({ type: 'QA_SYNC', payload: next });
+    } catch {
+      // ignore
+    }
+  };
 
   const notify = (tone: ToastMessage['tone'], text: string) => {
     const id = createIdempotencyKey('toast');
@@ -200,13 +364,16 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
   ) => {
     const activeRole = actorRoleOverride ?? role;
     const actor =
-      activeRole === 'owner'
+      user?.name ??
+      (activeRole === 'owner'
         ? 'Ibu Ratu (Owner)'
         : activeRole === 'admin'
           ? 'Admin Sari'
-          : activeRole === 'system'
-            ? 'System'
-            : 'Rina Kartika (Customer)';
+          : activeRole === 'staff'
+            ? 'Staf Aurelia'
+            : activeRole === 'system'
+              ? 'System'
+              : 'Pelanggan');
     const entry: AuditLogEntry = {
       id: createIdempotencyKey('aud'),
       timestamp: formatTimeNowWib().replace(' WIB', ''),
@@ -218,18 +385,6 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       detail,
     };
     setAuditLogs((prev) => [entry, ...prev]);
-  };
-
-  const setRole = (nextRole: UserRole) => {
-    setRoleState(nextRole);
-    notify(
-      'info',
-      nextRole === 'owner'
-        ? 'Beralih ke mode Owner (MFA Aktif · Akses Penuh)'
-        : nextRole === 'admin'
-          ? 'Beralih ke mode Admin Operasional'
-          : 'Beralih ke mode Customer PWA'
-    );
   };
 
   const updateSettings = (patch: Partial<BusinessSettings>) => {
@@ -302,7 +457,7 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
 
   const createBooking = (input: CreateBookingInput) => {
     if (isOffline) {
-      const msg = 'Mode offline aktif — booking tidak dapat diproses tanpa koneksi server.';
+      const msg = 'Koneksi internet terputus — booking tidak dapat diproses saat offline.';
       notify('error', msg);
       return { ok: false, error: msg };
     }
@@ -350,7 +505,7 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
     const booking: BookingRecord = {
       id: createIdempotencyKey('bk'),
       bookingCode: `BF-2026-0${codeNum}`,
-      customerId: input.source === 'Online' ? 'cus-rina' : createIdempotencyKey('cus'),
+      customerId: input.source === 'Online' ? user?.customerId ?? 'cus-rina' : createIdempotencyKey('cus'),
       customerName: sanitizePlainText(input.customerName, 80),
       customerPhone: sanitizePlainText(input.customerPhone, 30),
       serviceIds: selectedServices.map((s) => s.id),
@@ -376,13 +531,13 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       statusHistory: [
         {
           at: formatTimeNowWib(),
-          actor: input.source === 'Walk-in' ? 'Admin Sari' : 'Customer',
+          actor: input.source === 'Walk-in' ? 'Admin Sari' : input.customerName,
           from: 'Draft',
           to: 'Confirmed',
           reason:
             input.source === 'Walk-in'
               ? 'Antrean walk-in dibuat di kalender terpadu'
-              : 'Booking tervalidasi server tanpa pemilihan staf (menunggu penugasan internal)',
+              : 'Booking tervalidasi server (menunggu penugasan staf internal)',
         },
       ],
     };
@@ -430,7 +585,7 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
 
   const updateBookingStatus = (bookingId: string, newStatus: BookingStatus, reason?: string) => {
     if (isOffline) {
-      notify('error', 'Mode offline aktif — perubahan status memerlukan koneksi.');
+      notify('error', 'Koneksi terputus — perubahan status memerlukan koneksi internet.');
       return;
     }
     const target = bookings.find((b) => b.id === bookingId);
@@ -455,7 +610,7 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
               pointsCredited: newStatus === 'Completed' ? true : b.pointsCredited,
               statusHistory: [
                 ...b.statusHistory,
-                { at: formatTimeNowWib(), actor: role === 'admin' ? 'Admin Sari' : 'Customer', from: b.status, to: newStatus, reason },
+                { at: formatTimeNowWib(), actor: user?.name ?? 'Admin', from: b.status, to: newStatus, reason },
               ],
             }
       )
@@ -472,7 +627,6 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
     const chosen = staff.find((s) => s.id === staffId);
     if (!booking || !chosen) return { ok: false, error: 'Data booking atau staf tidak ditemukan.' };
 
-    // Prevent staff double booking
     const conflict = bookings.find(
       (b) =>
         b.id !== booking.id &&
@@ -500,7 +654,7 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
     if (missingSkill) {
       warning = `Peringatan kompetensi: ${chosen.publicName} belum terdaftar untuk keahlian ${missingSkill.requiredSkill}.`;
     } else if (needsVerified && !hasVerified) {
-      warning = `Catatan: Sertifikasi ${chosen.publicName} masih berstatus pelatihan internal / belum diverifikasi.`;
+      warning = `Catatan: Kredensial ${chosen.publicName} masih berstatus pelatihan internal / menunggu verifikasi.`;
     }
 
     setBookings((prev) =>
@@ -515,7 +669,7 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
                 ...b.statusHistory,
                 {
                   at: formatTimeNowWib(),
-                  actor: 'Admin Sari',
+                  actor: user?.name ?? 'Admin Sari',
                   from: b.status,
                   to: b.status,
                   reason: `Staf ditugaskan: ${chosen.publicName}`,
@@ -600,10 +754,9 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       paymentMethod: payload.paymentMethod,
       status: 'Paid',
       createdAt: formatTimeNowWib(),
-      cashierName: role === 'owner' ? 'Ibu Ratu (Owner)' : 'Admin Sari',
+      cashierName: user?.name ?? 'Admin Sari',
     };
 
-    // Deduct retail product stock
     const retailItems = payload.items.filter((i) => i.type === 'retail');
     if (retailItems.length > 0) {
       const moves: StockMovement[] = [];
@@ -636,7 +789,7 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
 
     setTransactions((prev) => [tx, ...prev]);
     appendAudit('POS_TRANSACTION_PAID', tx.receiptNo, `Total bayar Rp${netPaid} (${payload.paymentMethod})`);
-    notify('success', `Transaksi ${tx.receiptNo} LUNAS & Digital Receipt siap dibagikan.`);
+    notify('success', `Transaksi ${tx.receiptNo} LUNAS & Digital Receipt siap diunduh.`);
     return { ok: true, transaction: tx };
   };
 
@@ -647,7 +800,7 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       title: `Pengajuan Void/Refund ${receiptNo}`,
       detail: `${sanitizePlainText(reason, 180)} · Transaksi final tidak dihapus, diproses lewat persetujuan Owner`,
       amount,
-      requestedBy: role === 'owner' ? 'Ibu Ratu (Owner)' : 'Admin Sari',
+      requestedBy: user?.name ?? 'Admin Sari',
       status: 'Pending',
       createdAt: formatTimeNowWib(),
       relatedRef: receiptNo,
@@ -657,72 +810,206 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
     notify('warning', `Permintaan refund ${receiptNo} dikirim ke antrean persetujuan Owner.`);
   };
 
-  const submitCustomerQuestion = (customerName: string, contact: string, topic: string, message: string) => {
-    if (isOffline) {
-      return { ok: false, error: 'Mode offline aktif — pertanyaan memerlukan koneksi internet.' };
+  // REAL-TIME OPTIMIZED "Tanya Staf Aurelia" CHAT ENGINE (Section 9)
+  const deliverMessageAndReply = async (threadId: string, clientMessageId: string, cleanMsg: string) => {
+    setIsStaffTyping(true);
+
+    // Optional live backend relay with fast timeout + reliable fallback
+    let remoteReplyText: string | null = null;
+    try {
+      const ctrl = new AbortController();
+      const timeout = window.setTimeout(() => ctrl.abort(), 1800);
+      const res = await fetch('/api/v1/qa/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ threadId, clientMessageId, text: cleanMsg }),
+        signal: ctrl.signal,
+      });
+      window.clearTimeout(timeout);
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.reply) remoteReplyText = String(data.reply);
+      }
+    } catch {
+      // Static hosting or local without API server — use grounded instant staff response
     }
-    const now = Date.now();
-    if (now - lastQaTimestamp < 4000) {
-      return { ok: false, error: 'Mohon tunggu beberapa detik sebelum mengirim pertanyaan berikutnya (rate limit).' };
-    }
-    setLastQaTimestamp(now);
-    const cleanMsg = sanitizePlainText(message, 400);
-    if (cleanMsg.length < 5) {
-      return { ok: false, error: 'Tuliskan pertanyaan minimal 5 karakter.' };
-    }
-    const conv: QaConversation = {
-      id: createIdempotencyKey('qa'),
-      customerName: sanitizePlainText(customerName || 'Tamu Website', 60),
-      customerContact: sanitizePlainText(contact || 'Sesi Website', 60),
-      topic: sanitizePlainText(topic || 'Pertanyaan Layanan', 80),
-      status: 'New',
-      createdAt: formatTimeNowWib(),
-      messages: [
-        {
-          id: createIdempotencyKey('msg'),
-          senderRole: 'customer',
-          senderName: sanitizePlainText(customerName || 'Tamu Website', 60),
-          text: cleanMsg,
-          timestamp: formatTimeNowWib().split('·')[1]?.trim() ?? 'Baru saja',
-        },
-      ],
+
+    // Mark delivered quickly
+    setQaList((prev) => {
+      const next = prev.map((q) =>
+        q.id !== threadId
+          ? q
+          : {
+              ...q,
+              messages: q.messages.map((m) =>
+                m.clientMessageId === clientMessageId ? { ...m, deliveryStatus: 'delivered' as const } : m
+              ),
+            }
+      );
+      broadcastQa(next);
+      return next;
+    });
+
+    // Natural short processing indicator (450ms) then deliver consistent response without refresh
+    await new Promise((r) => window.setTimeout(r, 450));
+
+    const auto = buildInstantStaffReply(cleanMsg, services, settings);
+    const replyMsg: QaMessage = {
+      id: createIdempotencyKey('msg'),
+      senderRole: 'staff',
+      senderName: auto.staffName,
+      text: remoteReplyText ?? auto.reply,
+      timestamp: formatTimeNowWib().split('·')[1]?.trim() ?? 'Baru saja',
+      deliveryStatus: 'read',
     };
-    setQaList((prev) => [conv, ...prev]);
-    notify('success', 'Pertanyaan terkirim ke Inbox Staf. Kami akan membalas pada jam operasional.');
+
+    setQaList((prev) => {
+      const next = prev.map((q) =>
+        q.id !== threadId
+          ? q
+          : {
+              ...q,
+              status: 'Replied' as const,
+              assignedStaffId: auto.staffId,
+              assignedStaffName: auto.staffName.split('·')[0].trim(),
+              messages: [
+                ...q.messages.map((m) =>
+                  m.clientMessageId === clientMessageId ? { ...m, deliveryStatus: 'read' as const } : m
+                ),
+                replyMsg,
+              ],
+            }
+      );
+      broadcastQa(next);
+      return next;
+    });
+
+    setIsStaffTyping(false);
+  };
+
+  const sendCustomerChatMessage = async (
+    customerName: string,
+    contact: string,
+    topic: string,
+    rawText: string
+  ) => {
+    const cleanMsg = sanitizePlainText(rawText, 500);
+    if (cleanMsg.length < 2) {
+      return { ok: false, error: 'Tuliskan pesan terlebih dahulu.' };
+    }
+
+    const clientMessageId = createIdempotencyKey('cmsg');
+    const timestamp = formatTimeNowWib().split('·')[1]?.trim() ?? 'Baru saja';
+    const userMsg: QaMessage = {
+      id: createIdempotencyKey('msg'),
+      clientMessageId,
+      senderRole: 'customer',
+      senderName: sanitizePlainText(customerName || user?.name || 'Pelanggan', 60),
+      text: cleanMsg,
+      timestamp,
+      deliveryStatus: isOffline ? 'failed' : 'sending',
+    };
+
+    // Append immediately (optimistic UI) to active customer thread — zero missing messages!
+    setQaList((prev) => {
+      const exists = prev.some((q) => q.id === activeCustomerThreadId);
+      const next = exists
+        ? prev.map((q) =>
+            q.id !== activeCustomerThreadId
+              ? q
+              : {
+                  ...q,
+                  customerName: userMsg.senderName,
+                  customerContact: sanitizePlainText(contact || q.customerContact, 60),
+                  topic: sanitizePlainText(topic || q.topic, 80),
+                  status: (isOffline ? q.status : 'Waiting for Staff') as QaStatus,
+                  messages: q.messages.some((m) => m.clientMessageId === clientMessageId)
+                    ? q.messages
+                    : [...q.messages, userMsg],
+                }
+          )
+        : [
+            {
+              id: activeCustomerThreadId,
+              customerName: userMsg.senderName,
+              customerContact: sanitizePlainText(contact || 'Sesi Website', 60),
+              topic: sanitizePlainText(topic || 'Konsultasi Layanan', 80),
+              status: 'Waiting for Staff' as QaStatus,
+              createdAt: formatTimeNowWib(),
+              messages: [userMsg],
+            },
+            ...prev,
+          ];
+      broadcastQa(next);
+      return next;
+    });
+
+    if (isOffline) {
+      return { ok: false, error: 'Koneksi terputus. Pesan gagal terkirim — klik Coba Lagi saat terhubung.' };
+    }
+
+    await deliverMessageAndReply(activeCustomerThreadId, clientMessageId, cleanMsg);
     return { ok: true };
   };
 
-  const replyQaConversation = (qaId: string, replyText: string) => {
-    const clean = sanitizePlainText(replyText, 500);
-    if (!clean) return;
+  const retryCustomerChatMessage = async (threadId: string, clientMessageId: string) => {
+    if (isOffline) {
+      notify('error', 'Perangkat masih offline. Periksa koneksi internet lalu coba lagi.');
+      return;
+    }
+    const thread = qaList.find((q) => q.id === threadId);
+    const failedMsg = thread?.messages.find((m) => m.clientMessageId === clientMessageId);
+    if (!failedMsg) return;
+
     setQaList((prev) =>
       prev.map((q) =>
+        q.id !== threadId
+          ? q
+          : {
+              ...q,
+              messages: q.messages.map((m) =>
+                m.clientMessageId === clientMessageId ? { ...m, deliveryStatus: 'sending' as const } : m
+              ),
+            }
+      )
+    );
+    await deliverMessageAndReply(threadId, clientMessageId, failedMsg.text);
+  };
+
+  const replyQaConversation = (qaId: string, replyText: string, senderOverride?: string) => {
+    const clean = sanitizePlainText(replyText, 500);
+    if (!clean) return;
+    setQaList((prev) => {
+      const next = prev.map((q) =>
         q.id !== qaId
           ? q
           : {
               ...q,
-              status: 'Replied',
+              status: 'Replied' as const,
               messages: [
                 ...q.messages,
                 {
                   id: createIdempotencyKey('msg'),
-                  senderRole: 'staff',
-                  senderName: q.assignedStaffName ? `${q.assignedStaffName}` : 'Admin Aurelia',
+                  senderRole: 'staff' as const,
+                  senderName: senderOverride ?? q.assignedStaffName ?? user?.name ?? 'Admin Aurelia',
                   text: clean,
                   timestamp: formatTimeNowWib().split('·')[1]?.trim() ?? 'Baru saja',
+                  deliveryStatus: 'read' as const,
                 },
               ],
             }
-      )
-    );
+      );
+      broadcastQa(next);
+      return next;
+    });
     appendAudit('QA_REPLIED', qaId, 'Balasan staf terkirim ke percakapan pelanggan');
-    notify('success', 'Balasan terkirim ke pelanggan.');
+    notify('success', 'Balasan terkirim dan langsung tampil di chat pelanggan.');
   };
 
   const assignQaStaff = (qaId: string, staffId: string, status?: QaStatus) => {
     const chosen = staff.find((s) => s.id === staffId);
-    setQaList((prev) =>
-      prev.map((q) =>
+    setQaList((prev) => {
+      const next = prev.map((q) =>
         q.id !== qaId
           ? q
           : {
@@ -731,8 +1018,10 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
               assignedStaffName: chosen?.publicName ?? q.assignedStaffName,
               status: status ?? 'Assigned',
             }
-      )
-    );
+      );
+      broadcastQa(next);
+      return next;
+    });
   };
 
   const toggleQaSpam = (qaId: string) => {
@@ -783,7 +1072,7 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
             unit: prd.unit,
             beforeStock: prd.stock,
             afterStock: after,
-            actor: 'Admin Sari',
+            actor: user?.name ?? 'Admin Sari',
             reference: po.poNumber,
           },
           ...m,
@@ -809,7 +1098,7 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
         title: `Penyesuaian ${prd.name} (${delta > 0 ? '+' : ''}${delta} ${prd.unit})`,
         detail: `${sanitizePlainText(reason, 140)} · Nilai Rp${impactValue.toLocaleString('id-ID')} di atas batas Admin`,
         amount: impactValue,
-        requestedBy: 'Admin Sari',
+        requestedBy: user?.name ?? 'Admin Sari',
         status: 'Pending',
         createdAt: formatTimeNowWib(),
         relatedRef: prd.sku,
@@ -833,7 +1122,7 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
         unit: prd.unit,
         beforeStock: before,
         afterStock: after,
-        actor: role === 'owner' ? 'Ibu Ratu (Owner)' : 'Admin Sari',
+        actor: user?.name ?? 'Admin Sari',
         reference: `ADJ-${Date.now().toString().slice(-4)}`,
         reason: sanitizePlainText(reason, 140),
         ownerApproved: role === 'owner',
@@ -878,7 +1167,7 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       date: formatTimeNowWib().split('·')[0].trim(),
       amount,
       receiptRef: sanitizePlainText(receiptRef || 'NOTA-MANUAL', 40),
-      recordedBy: role === 'owner' ? 'Ibu Ratu (Owner)' : 'Admin Sari',
+      recordedBy: user?.name ?? 'Admin Sari',
       status: role === 'owner' ? 'Approved' : 'Pending Approval',
     };
     setExpenses((prev) => [exp, ...prev]);
@@ -899,23 +1188,37 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       item.relatedRef ?? item.id,
       `${item.kind}: ${item.title} (Rp${item.amount.toLocaleString('id-ID')})`
     );
-    notify(decision === 'Approved' ? 'success' : 'info', `${item.title} telah ${decision === 'Approved' ? 'disetujui' : 'ditolak'}.`);
+    notify(
+      decision === 'Approved' ? 'success' : 'info',
+      `${item.title} telah ${decision === 'Approved' ? 'disetujui' : 'ditolak'}.`
+    );
   };
 
-  const cycleGoLiveStatus = (id: string) => {
+  const setGoLiveItemStatus = (id: string, status: GoLiveStatus) => {
     if (role !== 'owner') {
-      notify('error', 'Hanya Owner yang dapat memverifikasi kesiapan Go-Live.');
+      notify('error', 'Hanya Owner yang dapat memperbarui status verifikasi Go-Live.');
       return;
     }
+    const nowLabel = formatTimeNowWib();
     setGoLiveChecks((prev) =>
-      prev.map((g) => {
-        if (g.id !== id) return g;
-        const next: GoLiveCheckItem['status'] =
-          g.status === 'Terverifikasi' ? 'Wajib Verifikasi' : 'Terverifikasi';
-        return { ...g, status: next };
-      })
+      prev.map((g) =>
+        g.id !== id
+          ? g
+          : {
+              ...g,
+              status,
+              verifiedBy: status === 'terverifikasi' ? user?.name ?? 'Ibu Ratu (Owner)' : undefined,
+              verifiedAt: status === 'terverifikasi' ? nowLabel : undefined,
+            }
+      )
     );
-    appendAudit('GOLIVE_CHECK_UPDATED', id, 'Status verifikasi data produksi diperbarui Owner');
+    const labelMap: Record<GoLiveStatus, string> = {
+      belum_diperiksa: 'Belum Diperiksa',
+      perlu_diperbaiki: 'Perlu Diperbaiki',
+      terverifikasi: 'Terverifikasi',
+    };
+    appendAudit('GOLIVE_CHECK_UPDATED', id, `Status diubah menjadi ${labelMap[status]}`);
+    notify('success', `Status checklist diperbarui menjadi "${labelMap[status]}" dan tersimpan.`);
   };
 
   const enablePushNotifications = () => {
@@ -926,17 +1229,13 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       });
     } else {
       setPushEnabled(true);
-      notify('success', 'Preferensi pengingat jadwal (in-app & Web Push fallback) diaktifkan.');
+      notify('success', 'Preferensi pengingat jadwal diaktifkan.');
     }
   };
 
   const value = useMemo<BeautyFlowContextValue>(
     () => ({
-      role,
-      setRole,
       isOffline,
-      simulatedOffline,
-      setSimulatedOffline,
       settings,
       updateSettings,
       services,
@@ -954,7 +1253,10 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       completePosCheckout,
       requestRefundOrVoid,
       qaList,
-      submitCustomerQuestion,
+      activeCustomerThreadId,
+      isStaffTyping,
+      sendCustomerChatMessage,
+      retryCustomerChatMessage,
       replyQaConversation,
       assignQaStaff,
       toggleQaSpam,
@@ -976,7 +1278,7 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       resolveApproval,
       auditLogs,
       goLiveChecks,
-      cycleGoLiveStatus,
+      setGoLiveItemStatus,
       pushEnabled,
       enablePushNotifications,
       toasts,
@@ -984,15 +1286,14 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       notify,
     }),
     [
-      role,
       isOffline,
-      simulatedOffline,
       settings,
       services,
       staff,
       rooms,
       bookings,
       qaList,
+      isStaffTyping,
       inventory,
       suppliers,
       purchaseOrders,
@@ -1007,6 +1308,7 @@ export function BeautyFlowProvider({ children }: { children: React.ReactNode }) 
       goLiveChecks,
       pushEnabled,
       toasts,
+      user,
     ]
   );
 

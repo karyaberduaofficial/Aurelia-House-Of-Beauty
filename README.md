@@ -1,12 +1,13 @@
 # Aurelia House of Beauty — BeautyFlow PWA
 
-Aplikasi web progresif (Progressive Web App) untuk pengelolaan pengalaman pelanggan, operasional salon kecantikan, dan layanan relaksasi wellness pada satu lokasi di Bukit Cimanggu, Kota Bogor.
+Aplikasi web progresif (Progressive Web App) untuk pengelolaan pengalaman pelanggan, layanan salon kecantikan & relaksasi wellness, serta operasional internal di Bukit Cimanggu, Kota Bogor.
 
 ## Fitur Utama
 
-- **Portal Pelanggan (PWA):** Landing page editorial, katalog layanan & rincian durasi/harga transparan, profil tim staf & status kredensial, galeri ruangan & pratinjau room tour, peta lokasi, tombol WhatsApp, tanya jawab staf (Live Q&A), smart appointment booking, QR check-in, loyalty & voucher, aftercare, serta dukungan install & tampilan offline untuk konten informasional.
-- **Panel Operasional Admin:** Kalender jadwal terpadu (booking online & walk-in), manajemen antrean, penugasan staf internal berbasis kompetensi, POS kasir & digital receipt, catatan treatment & persetujuan dokumentasi terpisah, inbox Q&A, manajemen staf/katalog/CMS, serta inventory, supplier, purchase order, dan resep pemakaian bahan (BOM).
-- **Panel Eksekutif Owner:** Ringkasan performa bisnis & P&L operasional, analitik layanan/staf/pelanggan/booking, persetujuan operasional, ekspor laporan, pengaturan bisnis, kontrol akses berbasis peran, serta log audit.
+- **Website & Portal Pelanggan (PWA):** Beranda editorial dengan motion halus, katalog 16 layanan dengan rincian durasi/harga transparan, profil tim staf & status kredensial, eksplorasi 7 ruangan 360° interaktif, peta lokasi interaktif Leaflet, fitur chat langsung **Tanya Staf Aurelia**, smart appointment booking, QR Check-in yang dapat dipindai kamera, loyalty & voucher, aftercare, serta bukti transaksi PDF.
+- **Portal Staf Layanan (`/staf`):** Jadwal penugasan pribadi, peringatan konsultasi pra-treatment, pembaruan status layanan, catatan treatment & aftercare, serta balasan Q&A teralokasi.
+- **Panel Operasional Admin (`/admin`):** Kalender jadwal terpadu (booking online & walk-in), scan/verifikasi QR Check-in, penugasan staf internal berbasis kompetensi, POS kasir & digital receipt PDF, inbox Q&A, manajemen staf/katalog/CMS, serta inventory, supplier, purchase order, dan resep pemakaian bahan (BOM).
+- **Konsol Eksekutif Owner (`/owner`):** Ringkasan performa bisnis & P&L operasional, ekspor laporan CSV & PDF A4 multi-halaman dengan pratinjau langsung, persetujuan operasional, checklist verifikasi data Go-Live 6 kategori, kontrol akses 4 role (RBAC + MFA), dan audit log immutable.
 
 ## Menjalankan Secara Lokal
 
@@ -30,5 +31,3 @@ npm run typecheck
 npm run test
 npm run build
 ```
-
-> **Catatan:** Data salon, jadwal, harga, profil staf, dan ilustrasi yang disertakan bersifat data simulasi untuk lingkungan pengembangan dan pengujian.

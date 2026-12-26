@@ -22,11 +22,16 @@
   color-scheme: light;
 }
 
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
 body {
   font-family: var(--font-sans);
   background-color: var(--color-ivory);
   color: var(--color-cocoa);
-  overflow-x: hidden;
 }
 
 .font-editorial {
@@ -42,13 +47,12 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Focus visibility (WCAG 2.2 AA) */
 :focus-visible {
   outline: 2.5px solid #B97883;
   outline-offset: 2px;
 }
 
-/* Native <dialog> modal scroll containment (Modern Web Guidance) */
+/* Native <dialog> modal scroll containment */
 dialog:modal {
   overscroll-behavior: contain;
   margin: auto;
@@ -66,38 +70,89 @@ dialog:not([open]) {
   display: none;
 }
 
-/* Non-intrusive form validation feedback only after user interaction */
 input:user-invalid,
 textarea:user-invalid,
 select:user-invalid {
   border-color: #A83A4A;
 }
 
-/* Responsive accessible table wrapper */
 .table-scroll-region {
   overflow-x: auto;
   max-inline-size: 100%;
   -webkit-overflow-scrolling: touch;
 }
 
-/* Opt-in gentle motion for hero editorial artwork (respects prefers-reduced-motion) */
-@keyframes heroGentleFloat {
-  0%, 100% {
-    transform: translateY(0px);
+/* ===== Luxury Editorial Motion System (Section 6) ===== */
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fadeSlideRight {
+  from {
+    opacity: 0;
+    transform: translate3d(-24px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ambientDrift {
+  0% {
+    transform: translate3d(-12px, 0, 0) scale(1);
+    opacity: 0.55;
   }
   50% {
-    transform: translateY(-6px);
+    transform: translate3d(18px, -8px, 0) scale(1.06);
+    opacity: 0.78;
+  }
+  100% {
+    transform: translate3d(-12px, 0, 0) scale(1);
+    opacity: 0.55;
   }
 }
 
-.hero-motion-active {
-  @media (prefers-reduced-motion: no-preference) {
-    animation: heroGentleFloat 6s ease-in-out infinite;
-    will-change: transform;
+@keyframes kenBurnsSlow {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.055) translate3d(-1.2%, -0.6%, 0);
+  }
+  100% {
+    transform: scale(1) translate3d(0, 0, 0);
   }
 }
 
-/* Skeleton shimmer */
+@keyframes horizontalGlide {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(10px, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes marqueeRibbon {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
 @keyframes shimmerSlide {
   0% {
     background-position: -200% 0;
@@ -107,10 +162,71 @@ select:user-invalid {
   }
 }
 
+.animate-reveal-up {
+  animation: fadeSlideUp 0.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-reveal-right {
+  animation: fadeSlideRight 0.85s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-ambient-aura {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: ambientDrift 14s ease-in-out infinite;
+    will-change: transform, opacity;
+  }
+}
+
+.animate-ken-burns {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: kenBurnsSlow 20s ease-in-out infinite;
+    will-change: transform;
+  }
+}
+
+.animate-horizontal-glide {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: horizontalGlide 8s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+    will-change: transform;
+  }
+}
+
+.animate-marquee-track {
+  display: flex;
+  width: max-content;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: marqueeRibbon 34s linear infinite;
+    will-change: transform;
+  }
+}
+
+.reveal-section {
+  opacity: 0;
+  transform: translate3d(0, 24px, 0);
+  transition: opacity 0.75s cubic-bezier(0.22, 1, 0.36, 1), transform 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reveal-section.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
 .skeleton {
   background: linear-gradient(90deg, #EFE6DC 25%, #F8F4EF 50%, #EFE6DC 75%);
   background-size: 200% 100%;
   @media (prefers-reduced-motion: no-preference) {
     animation: shimmerSlide 1.5s infinite linear;
   }
+}
+
+/* Harmonized Leaflet Map Popup */
+.leaflet-popup-content-wrapper {
+  border-radius: 14px !important;
+  border: 1px solid #E8DFD7;
+  box-shadow: 0 10px 26px rgba(70, 55, 53, 0.16) !important;
+}
+
+.leaflet-control-zoom a {
+  color: #463735 !important;
+  border-color: #E8DFD7 !important;
 }

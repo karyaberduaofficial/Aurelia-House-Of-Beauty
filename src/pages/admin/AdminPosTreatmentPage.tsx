@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { AlertTriangle, Camera, CheckCircle2, Lock, Plus, Printer } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, Download, Lock, Plus, Printer } from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
 import type { PosOrderItem } from '../../types/domain';
 import { formatIdr } from '../../utils/format';
+import { downloadBookingReceiptPdf } from '../../utils/pdfReport';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 
 export function AdminPosTreatmentPage() {
@@ -87,6 +88,19 @@ export function AdminPosTreatmentPage() {
   };
 
   const latestTx = transactions[0];
+
+  const handleDownloadLatestPdf = () => {
+    if (!activeBooking) return;
+    const rows = activeBooking.serviceIds.map((sid) => {
+      const svc = services.find((s) => s.id === sid);
+      return {
+        name: svc?.name ?? sid,
+        duration: svc?.durationMinutes ?? 60,
+        price: svc?.price ?? 0,
+      };
+    });
+    downloadBookingReceiptPdf(activeBooking, rows, settings.brandName, settings.address);
+  };
 
   return (
     <>
@@ -250,7 +264,16 @@ export function AdminPosTreatmentPage() {
                     No. {latestTx.receiptNo} · {latestTx.createdAt}
                   </p>
                 </div>
-                <StatusBadge tone="green">LUNAS</StatusBadge>
+                <div className="flex items-center gap-2">
+                  <StatusBadge tone="green">LUNAS</StatusBadge>
+                  <button
+                    type="button"
+                    onClick={handleDownloadLatestPdf}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#E8DFD7] bg-[#FAF7F4] px-2.5 py-1 text-[11px] font-semibold text-[#463735] hover:bg-[#EFE6DC]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[#B97883]" /> Unduh PDF
+                  </button>
+                </div>
               </div>
               <div className="mt-3 space-y-1 border-t border-[#F0E9E2] pt-3 text-xs">
                 {latestTx.items.map((it) => (

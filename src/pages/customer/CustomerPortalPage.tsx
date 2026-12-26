@@ -1,19 +1,23 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Bell,
   Copy,
+  Download,
+  ExternalLink,
+  FileText,
   Gift,
   Lock,
   Receipt,
   ShieldCheck,
+  Sparkles,
   Star,
   Ticket,
-  WifiOff,
-  FileText,
-  Sparkles,
 } from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
+import { useAuth } from '../../store/AuthContext';
 import { formatIdr } from '../../utils/format';
+import { downloadBookingReceiptPdf } from '../../utils/pdfReport';
 import { QrCodeSvg } from '../../components/ui/QrCodeSvg';
 import { bookingStatusTone, StatusBadge } from '../../components/ui/StatusBadge';
 import { ModalDialog } from '../../components/ui/ModalDialog';
@@ -21,9 +25,12 @@ import { ModalDialog } from '../../components/ui/ModalDialog';
 const REVIEW_TAGS = ['Pelayanan Ramah', 'Ruangan Nyaman', 'Tepat Waktu', 'Harga Transparan'];
 
 export function CustomerPortalPage() {
+  const { user } = useAuth();
   const {
     bookings,
     services,
+    staff,
+    settings,
     loyalty,
     vouchers,
     pushEnabled,
@@ -31,13 +38,13 @@ export function CustomerPortalPage() {
     updateTreatmentAndConsent,
     submitReview,
     updateBookingStatus,
-    simulatedOffline,
-    setSimulatedOffline,
     notify,
   } = useBeautyFlow();
 
-  const myBookings = bookings.filter((b) => b.customerId === 'cus-rina');
-  const activeBooking = myBookings.find((b) => !['Completed', 'Cancelled'].includes(b.status)) ?? myBookings[0];
+  const customerId = user?.customerId ?? 'cus-rina';
+  const myBookings = bookings.filter((b) => b.customerId === customerId);
+  const activeBooking =
+    myBookings.find((b) => !['Completed', 'Cancelled'].includes(b.status)) ?? myBookings[0];
   const reviewableBooking = myBookings.find((b) => b.status === 'Completed' && !b.reviewed);
 
   const [rating, setRating] = useState(5);
@@ -60,36 +67,46 @@ export function CustomerPortalPage() {
   const getServiceNames = (ids: string[]) =>
     ids.map((id) => services.find((s) => s.id === id)?.name ?? id).join(' + ');
 
+  const assignedStaffProfile = activeBooking?.assignedStaffId
+    ? staff.find((s) => s.id === activeBooking.assignedStaffId)
+    : undefined;
+
+  const checkinQrUrl = activeBooking
+    ? `${typeof window !== 'undefined' ? window.location.origin : 'https://aurelia-house-of-beauty.vercel.app'}/checkin/${activeBooking.bookingCode}`
+    : '';
+
+  const handleDownloadReceipt = () => {
+    if (!activeBooking) return;
+    const rows = activeBooking.serviceIds.map((id) => {
+      const svc = services.find((s) => s.id === id);
+      return {
+        name: svc?.name ?? id,
+        duration: svc?.durationMinutes ?? 60,
+        price: svc?.price ?? 0,
+      };
+    });
+    downloadBookingReceiptPdf(activeBooking, rows, settings.brandName, settings.address);
+    notify('success', `Bukti transaksi ${activeBooking.bookingCode} (PDF) berhasil diunduh.`);
+  };
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:py-10">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="font-editorial text-3xl font-semibold text-[#463735] sm:text-4xl">
-            Portal Pelanggan — {loyalty.customerName}
+            Portal Pelanggan — {user?.name ?? loyalty.customerName}
           </h1>
           <p className="mt-0.5 text-xs text-[#7C6B68]">
             QR Check-in, Loyalty &amp; Voucher, Riwayat Aftercare, dan Kontrol Privasi Foto Terpisah
           </p>
         </div>
 
-        {/* PWA Safe Offline Simulator Switch for Testing AC-20 */}
-        <button
-          type="button"
-          onClick={() => setSimulatedOffline(!simulatedOffline)}
-          className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
-            simulatedOffline
-              ? 'border-[#F1D9B3] bg-[#FDF5E8] text-[#8D5817]'
-              : 'border-[#E8DFD7] bg-white text-[#463735] hover:bg-[#FAF7F4]'
-          }`}
-        >
-          <WifiOff className="h-3.5 w-3.5" />
-          {simulatedOffline ? 'Mode Offline PWA: AKTIF (Klik Online)' : 'Uji Mode Offline PWA'}
-        </button>
+        <StatusBadge tone="green">Sesi Pelanggan Terverifikasi</StatusBadge>
       </div>
 
-      {/* 3-Column Portal Grid (Directly mirrors the 3 Mobile PWA Screens in Mockup 06!) */}
+      {/* 3-Column Portal Grid */}
       <div className="mt-7 grid items-start gap-6 lg:grid-cols-3">
-        {/* COLUMN 1: Active Booking, QR Check-in & Contextual Push */}
+        {/* COLUMN 1: Active Booking, Scannable QR Check-in & Contextual Push */}
         <section className="rounded-2xl border border-[#E8DFD7] bg-white p-5 shadow-xs">
           <div className="flex items-center justify-between">
             <h2 className="font-editorial text-2xl font-semibold text-[#463735]">Detail Booking</h2>
@@ -102,11 +119,25 @@ export function CustomerPortalPage() {
 
           {activeBooking && (
             <div className="mt-4 flex flex-col items-center rounded-2xl border border-[#EFE6DC] bg-[#FAF7F4] p-5 text-center">
-              <QrCodeSvg value={activeBooking.bookingCode} size={148} />
+              <QrCodeSvg
+                value={checkinQrUrl}
+                size={172}
+                label={`QR Code Check-in Booking ${activeBooking.bookingCode}`}
+              />
               <p className="mt-3 tabular-nums text-base font-bold tracking-wide text-[#463735]">
                 {activeBooking.bookingCode}
               </p>
-              <p className="mt-1 text-xs text-[#6B5A57]">
+              <p className="mt-0.5 text-[11px] text-[#7C6B68]">
+                Pindai dengan kamera smartphone untuk verifikasi Check-in
+              </p>
+              <Link
+                to={`/checkin/${activeBooking.bookingCode}`}
+                className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[#B97883] hover:underline"
+              >
+                Buka Halaman Verifikasi QR <ExternalLink className="h-3 w-3" />
+              </Link>
+
+              <p className="mt-3 text-xs text-[#6B5A57]">
                 {activeBooking.date} · {activeBooking.startTime} WIB
               </p>
               <p className="mt-0.5 text-xs font-medium text-[#463735]">
@@ -116,9 +147,9 @@ export function CustomerPortalPage() {
               {/* Assigned Staff revealed AFTER confirmation */}
               <div className="mt-4 flex w-full items-center gap-3 rounded-xl border border-[#E8DFD7] bg-white p-3 text-left">
                 <img
-                  src="/images/staff-zahra.webp"
+                  src={assignedStaffProfile?.image ?? '/images/staff-zahra.webp'}
                   alt={activeBooking.assignedStaffName ?? 'Penugasan Internal'}
-                  className="h-10 w-10 rounded-full object-cover"
+                  className="h-11 w-11 shrink-0 rounded-full object-cover object-top"
                 />
                 <div>
                   <p className="text-[10.5px] text-[#7C6B68]">Staf Ditugaskan (Penugasan Internal):</p>
@@ -148,7 +179,7 @@ export function CustomerPortalPage() {
             </div>
           )}
 
-          {/* Contextual Push Notification Opt-in (PRD 8.4 & FR-NOT-001) */}
+          {/* Contextual Push Notification Opt-in */}
           <div className="mt-4 rounded-2xl border border-[#E8C9CE] bg-[#F7ECEE] p-4">
             <div className="flex items-start gap-2.5">
               <Bell className="mt-0.5 h-4 w-4 shrink-0 text-[#9A5562]" />
@@ -176,7 +207,7 @@ export function CustomerPortalPage() {
           {/* Gold Member Card */}
           <div className="rounded-2xl bg-gradient-to-br from-[#5A4843] to-[#3B2E2C] p-5 text-white shadow-sm">
             <div className="flex items-center justify-between text-[11px] tracking-wider text-[#E6CFA8] uppercase">
-              <span>{loyalty.tier} MEMBER · {loyalty.customerName}</span>
+              <span>{loyalty.tier} MEMBER · {user?.name ?? loyalty.customerName}</span>
               <Sparkles className="h-4 w-4" />
             </div>
             <p className="font-editorial mt-2 tabular-nums text-4xl font-semibold text-[#F4E3C5]">
@@ -191,7 +222,7 @@ export function CustomerPortalPage() {
           </div>
 
           {/* Vouchers & Gift Card */}
-          <div className="rounded-2xl border border-[#E8DFD7] bg-white p-4 space-y-3">
+          <div className="space-y-3 rounded-2xl border border-[#E8DFD7] bg-white p-4">
             <div className="flex items-center justify-between">
               <h2 className="flex items-center gap-1.5 text-xs font-bold text-[#463735]">
                 <Ticket className="h-4 w-4 text-[#B97883]" /> Voucher Saya ({vouchers.length})
@@ -250,7 +281,7 @@ export function CustomerPortalPage() {
             </div>
           </div>
 
-          {/* Review Form (ONLY for Completed bookings — FR-REV-001) */}
+          {/* Review Form (ONLY for Completed bookings) */}
           <div className="rounded-2xl border border-[#E8DFD7] bg-white p-4">
             <h2 className="text-xs font-bold text-[#463735]">Ulasan Treatment Selesai</h2>
             {reviewableBooking ? (
@@ -352,7 +383,7 @@ export function CustomerPortalPage() {
             </div>
           </div>
 
-          {/* Separated Before-After Internal vs Marketing Consent (PRD 5.12 & AC-16) */}
+          {/* Separated Before-After Internal vs Marketing Consent */}
           {activeBooking?.beforeAfter && (
             <div className="rounded-2xl border border-[#E8DFD7] bg-white p-5">
               <h2 className="font-editorial text-2xl font-semibold text-[#463735]">
@@ -437,7 +468,7 @@ export function CustomerPortalPage() {
             </div>
             <div className="flex justify-between">
               <span className="text-[#7C6B68]">Layanan</span>
-              <strong>{getServiceNames(activeBooking.serviceIds)}</strong>
+              <strong className="text-right">{getServiceNames(activeBooking.serviceIds)}</strong>
             </div>
             <div className="flex justify-between">
               <span className="text-[#7C6B68]">Metode</span>
@@ -455,6 +486,15 @@ export function CustomerPortalPage() {
               <span className="text-[#7C6B68]">Status Pembayaran</span>
               <StatusBadge tone="green">{activeBooking.paymentStatus}</StatusBadge>
             </div>
+
+            <button
+              type="button"
+              onClick={handleDownloadReceipt}
+              className="mt-3 inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-[#B97883] text-xs font-semibold text-white hover:bg-[#A46570]"
+            >
+              <Download className="h-4 w-4" />
+              Unduh Bukti Transaksi (PDF)
+            </button>
           </div>
         )}
       </ModalDialog>

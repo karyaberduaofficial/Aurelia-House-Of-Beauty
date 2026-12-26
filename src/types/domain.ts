@@ -1,4 +1,15 @@
-export type UserRole = 'customer' | 'admin' | 'owner';
+export type UserRole = 'customer' | 'staff' | 'admin' | 'owner';
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  staffId?: string;
+  customerId?: string;
+  mfaVerified: boolean;
+  sessionIssuedAt: string;
+}
 
 export type ServiceCategory =
   | 'Hair'
@@ -21,7 +32,6 @@ export interface ServiceItem {
   isStartingPrice: boolean;
   priceFactors?: string;
   image: string;
-  imageLabel: string;
   preparation: string;
   aftercare: string;
   cautions: string;
@@ -69,6 +79,15 @@ export interface StaffProfile {
   certifications: StaffCertification[];
 }
 
+export interface RoomHotspot {
+  id: string;
+  yaw: number;   // degrees -180..180
+  pitch: number; // degrees -60..60
+  label: string;
+  detail: string;
+  targetRoomId?: string;
+}
+
 export interface RoomFacility {
   id: string;
   name: string;
@@ -77,9 +96,8 @@ export interface RoomFacility {
   facilities: string[];
   usageRules: string;
   image: string;
-  imageLabel: string;
-  has360Preview: boolean;
-  hotspots: { x: number; y: number; label: string; detail: string }[];
+  panorama360: string;
+  hotspots: RoomHotspot[];
   active: boolean;
 }
 
@@ -125,8 +143,8 @@ export interface BookingRecord {
   customerName: string;
   customerPhone: string;
   serviceIds: string[];
-  date: string; // YYYY-MM-DD
-  startTime: string; // HH:mm
+  date: string;
+  startTime: string;
   totalDurationMinutes: number;
   bufferMinutes: number;
   status: BookingStatus;
@@ -154,12 +172,16 @@ export interface BookingRecord {
 
 export type QaStatus = 'New' | 'Assigned' | 'Waiting for Staff' | 'Replied' | 'Resolved' | 'Closed';
 
+export type MessageDeliveryStatus = 'sending' | 'sent' | 'delivered' | 'read' | 'failed';
+
 export interface QaMessage {
   id: string;
+  clientMessageId?: string;
   senderRole: 'customer' | 'staff' | 'admin';
   senderName: string;
   text: string;
   timestamp: string;
+  deliveryStatus?: MessageDeliveryStatus;
 }
 
 export interface QaConversation {
@@ -322,26 +344,40 @@ export interface AuditLogEntry {
   detail: string;
 }
 
+export type GoLiveStatus = 'belum_diperiksa' | 'perlu_diperbaiki' | 'terverifikasi';
+
+export type GoLiveCategory =
+  | 'Identitas Salon'
+  | 'Layanan & Harga'
+  | 'Staf & Kompetensi'
+  | 'Fasilitas & Ruangan'
+  | 'Kontak & Lokasi'
+  | 'Konfigurasi Sistem';
+
 export interface GoLiveCheckItem {
   id: string;
   label: string;
-  category: string;
-  status: 'Simulasi' | 'Wajib Verifikasi' | 'Terverifikasi';
+  category: GoLiveCategory;
+  status: GoLiveStatus;
+  requirementNote: string;
+  remediationHint: string;
+  verifiedBy?: string;
+  verifiedAt?: string;
 }
 
 export interface BusinessSettings {
   brandName: string;
-  isSimulation: boolean;
   tagline: string;
   locationArea: string;
-  addressExample: string;
+  address: string;
+  latitude: number;
+  longitude: number;
   coordinatesVerified: boolean;
   mapExternalUrl: string;
   operatingHoursWeekday: string;
   operatingHoursSunday: string;
   holidayNote: string;
   whatsappAdminNumber: string;
-  whatsappIsDummy: boolean;
   email: string;
   currency: 'IDR';
   timezone: 'Asia/Jakarta';
@@ -351,7 +387,7 @@ export interface BusinessSettings {
   maxRescheduleHours: number;
   adminMaxDiscountPercent: number;
   stockAdjustmentOwnerThreshold: number;
-  paymentProvider: 'Midtrans / Xendit (Mode Sandbox)';
+  paymentProvider: string;
   webhookSignatureVerified: boolean;
   qaServiceHours: string;
   qaEstimatedResponse: string;

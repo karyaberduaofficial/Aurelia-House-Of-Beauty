@@ -42,14 +42,13 @@ export function CatalogPage() {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:py-10">
-      {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-editorial text-3xl font-semibold text-[#463735] sm:text-4xl">
             Katalog Layanan Salon &amp; Wellness
           </h1>
           <p className="mt-1 text-sm text-[#7C6B68]">
-            Harga simulasi transparan &amp; estimasi durasi jelas. Seluruh layanan kosmetik/wellness bersifat non-medis.
+            Harga transparan &amp; estimasi durasi jelas. Seluruh layanan kosmetik dan wellness bersifat non-medis.
           </p>
         </div>
 
@@ -71,7 +70,7 @@ export function CatalogPage() {
         </search>
       </div>
 
-      {/* Category Pills (Matches Screen 02) */}
+      {/* Category Filter Pills */}
       <div className="mt-6 flex flex-wrap gap-2" role="tablist" aria-label="Filter kategori layanan">
         {CATEGORIES.map((cat) => {
           const active = selectedCategory === cat;
@@ -94,7 +93,7 @@ export function CatalogPage() {
         })}
       </div>
 
-      {/* Main Split: Catalog Grid (Left) + Sticky Detail Panel (Right) — Matches Screen 02 */}
+      {/* Main Split: Uniform 4:3 Catalog Grid + Detail Panel (Zero "Ilustrasi" Labels) */}
       <div className="mt-7 grid items-start gap-7 lg:grid-cols-12">
         <div className="grid gap-4 sm:grid-cols-2 lg:col-span-7 xl:grid-cols-3">
           {filtered.map((svc) => {
@@ -103,22 +102,19 @@ export function CatalogPage() {
               <article
                 key={svc.id}
                 onClick={() => setSelectedService(svc)}
-                className={`cursor-pointer overflow-hidden rounded-2xl border bg-white transition-all ${
+                className={`group cursor-pointer overflow-hidden rounded-2xl border bg-white transition-all ${
                   isSelected
                     ? 'border-[#B97883] ring-2 ring-[#E8C9CE]'
                     : 'border-[#E8DFD7] hover:border-[#D8CAC0] hover:shadow-xs'
                 }`}
               >
-                <div className="relative aspect-[4/3] bg-[#EFE6DC]">
+                <div className="aspect-[4/3] overflow-hidden bg-[#EFE6DC]">
                   <img
                     src={svc.image}
                     alt={svc.name}
                     loading="lazy"
-                    className="h-full w-full object-cover"
+                    className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-105"
                   />
-                  <span className="absolute top-2 right-2 rounded-md bg-white/90 px-2 py-0.5 text-[10px] font-medium text-[#6B5A57]">
-                    Ilustrasi
-                  </span>
                 </div>
                 <div className="p-3.5">
                   <span className="inline-block rounded-full bg-[#F7ECEE] px-2 py-0.5 text-[10px] font-semibold tracking-wide text-[#9A5562] uppercase">
@@ -145,7 +141,7 @@ export function CatalogPage() {
           )}
         </div>
 
-        {/* Sticky Detail Layanan Panel (Matches Screen 02 Right Column) */}
+        {/* Sticky Detail Layanan Panel */}
         <aside
           aria-label="Detail Layanan Terpilih"
           className="sticky top-24 overflow-hidden rounded-2xl border border-[#E8DFD7] bg-white shadow-xs lg:col-span-5"
@@ -154,15 +150,12 @@ export function CatalogPage() {
             <p className="text-xs font-semibold text-[#7C6B68]">Detail Layanan</p>
           </div>
           <div className="p-5">
-            <div className="relative overflow-hidden rounded-xl border border-[#EFE6DC]">
+            <div className="aspect-[4/3] overflow-hidden rounded-xl border border-[#EFE6DC] bg-[#EFE6DC]">
               <img
                 src={selectedService.image}
                 alt={selectedService.name}
-                className="aspect-[4/3] w-full object-cover"
+                className="h-full w-full object-cover object-center"
               />
-              <span className="absolute right-2.5 bottom-2.5 rounded-full bg-white/95 px-2.5 py-1 text-[10.5px] font-medium text-[#463735]">
-                {selectedService.imageLabel}
-              </span>
             </div>
 
             <div className="mt-4">

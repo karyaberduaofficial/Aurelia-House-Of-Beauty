@@ -59,9 +59,11 @@ export function AdminOperationsPage() {
 
   const handleQrVerify = (e: React.FormEvent) => {
     e.preventDefault();
-    const bk = bookings.find((b) => b.bookingCode.toUpperCase() === qrCodeInput.trim().toUpperCase());
+    const raw = qrCodeInput.trim();
+    const extracted = raw.includes('/checkin/') ? raw.split('/checkin/').pop() ?? raw : raw;
+    const bk = bookings.find((b) => b.bookingCode.toUpperCase() === extracted.trim().toUpperCase());
     if (!bk) {
-      notify('error', `Kode booking ${qrCodeInput} tidak ditemukan.`);
+      notify('error', `Kode booking ${extracted} tidak ditemukan.`);
       return;
     }
     updateBookingStatus(bk.id, 'Checked-in', 'Verifikasi QR Check-in di resepsionis');
@@ -80,7 +82,7 @@ export function AdminOperationsPage() {
           </p>
         </div>
         <div className="flex items-center gap-2.5">
-          <StatusBadge tone="amber">Data Simulasi</StatusBadge>
+          <StatusBadge tone="green">Operasional Aktif · WIB</StatusBadge>
           <button
             type="button"
             onClick={() => setQrOpen(true)}

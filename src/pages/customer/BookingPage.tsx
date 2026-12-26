@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, Clock, Info, ShieldCheck, Ticket, WifiOff } from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
+import { useAuth } from '../../store/AuthContext';
 import type { BookingRecord } from '../../types/domain';
 import { formatIdr } from '../../utils/format';
 
@@ -20,6 +21,7 @@ export function BookingPage() {
   const navigate = useNavigate();
   const { services, settings, loyalty, vouchers, checkSlotAvailability, createBooking, isOffline } =
     useBeautyFlow();
+  const { user } = useAuth();
 
   const activeServices = services.filter((s) => s.active);
   const initialSvc = searchParams.get('service');
@@ -35,7 +37,7 @@ export function BookingPage() {
   const [holdSeconds, setHoldSeconds] = useState(582); // 09:42 temporary slot lock countdown
 
   // Step 3: Minimal consultation & consent
-  const [customerName, setCustomerName] = useState('Rina Kartika');
+  const [customerName, setCustomerName] = useState(user?.role === 'customer' ? user.name : 'Rina Kartika');
   const [customerPhone, setCustomerPhone] = useState('0812-8899-0011');
   const [allergies, setAllergies] = useState('Kulit agak sensitif terhadap parfum kuat');
   const [prefs, setPrefs] = useState<string[]>(['Relaksasi', 'Hidrasi Wajah', 'Tekanan Lembut']);
@@ -129,7 +131,7 @@ export function BookingPage() {
         notes: '',
         servicePolicyAccepted,
         marketingOptIn,
-        policyVersion: 'v2.0-simulasi',
+        policyVersion: 'v2.0',
         submittedAt: new Date().toISOString(),
       },
     });
@@ -137,7 +139,13 @@ export function BookingPage() {
       setFormError(res.error ?? 'Booking gagal diproses.');
       return;
     }
-    navigate('/portal');
+    if (user?.role === 'customer') {
+      navigate('/portal');
+    } else if (res.booking) {
+      navigate(`/checkin/${res.booking.bookingCode}`);
+    } else {
+      navigate('/login');
+    }
   };
 
   return (

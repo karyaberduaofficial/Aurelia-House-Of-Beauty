@@ -14,19 +14,21 @@ export function StaffPage() {
   const certLabel = (isInternal: boolean, status: string) => {
     if (status === 'verified') return 'Terverifikasi Admin';
     if (status === 'expired') return 'Kedaluwarsa · Perlu Pembaruan';
-    return isInternal ? 'Pelatihan Internal · Belum Diverifikasi' : 'Belum Diverifikasi';
+    return isInternal ? 'Pelatihan Internal · Menunggu Verifikasi' : 'Menunggu Verifikasi';
   };
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:py-10">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="font-editorial text-3xl font-semibold text-[#463735] sm:text-4xl">
+      <div>
+        <p className="text-[11px] font-semibold tracking-[0.16em] text-[#B97883] uppercase">
+          TIM STAF &amp; KOMPETENSI
+        </p>
+        <h1 className="font-editorial mt-1 text-3xl font-semibold text-[#463735] sm:text-4xl">
           Tim Profesional Kami
         </h1>
-        <StatusBadge tone="rose">Profil Simulasi Prototipe</StatusBadge>
       </div>
 
-      {/* Internal Staff Assignment Policy Banner (PRD FR-STA-005 & Screen 03) */}
+      {/* Internal Staff Assignment Policy Banner */}
       <div className="mt-4 flex items-start gap-3 rounded-2xl border border-[#E9D9BD] bg-[#FBF5EA] p-4 text-xs leading-relaxed text-[#5C4530]">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#B97883]" />
         <p>
@@ -36,7 +38,7 @@ export function StaffPage() {
         </p>
       </div>
 
-      {/* Main Split: 3x2 Staff Cards + Right Credential Detail Drawer (Matches Screen 03) */}
+      {/* Main Split: 3x2 Staff Cards (Natural 4:3 Unstretched Portraits) + Credential Detail Drawer */}
       <div className="mt-7 grid items-start gap-7 lg:grid-cols-12">
         <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3 lg:col-span-8">
           {staff.map((st) => {
@@ -52,16 +54,13 @@ export function StaffPage() {
                     : 'border-[#E8DFD7] hover:border-[#D8CAC0] hover:shadow-xs'
                 }`}
               >
-                <div className="relative aspect-[4/5] bg-[#EFE6DC]">
+                <div className="aspect-[4/3] overflow-hidden bg-[#EFE6DC]">
                   <img
                     src={st.image}
                     alt={`${st.publicName} — ${st.roleTitle}`}
                     loading="lazy"
-                    className="h-full w-full object-cover"
+                    className="h-full w-full object-cover object-top"
                   />
-                  <span className="absolute right-2 bottom-2 rounded-md bg-white/90 px-2 py-0.5 text-[10px] font-medium text-[#6B5A57]">
-                    Ilustrasi Profil
-                  </span>
                 </div>
                 <div className="p-4">
                   <h2 className="text-base font-bold text-[#463735]">{st.publicName}</h2>
@@ -79,7 +78,7 @@ export function StaffPage() {
                   </div>
 
                   {mainCert && (
-                    <div className="mt-3 pt-2.5 border-t border-[#F0E9E2]">
+                    <div className="mt-3 border-t border-[#F0E9E2] pt-2.5">
                       <StatusBadge tone={certTone(mainCert.status)}>
                         {certLabel(mainCert.isInternalTraining, mainCert.status)}
                       </StatusBadge>
@@ -103,7 +102,7 @@ export function StaffPage() {
             <img
               src={selected.image}
               alt={selected.publicName}
-              className="h-16 w-14 rounded-xl border border-[#E8DFD7] object-cover"
+              className="h-14 w-18 rounded-xl border border-[#E8DFD7] object-cover object-top"
             />
             <div>
               <h2 className="font-editorial text-2xl font-semibold text-[#463735]">{selected.publicName}</h2>
@@ -155,7 +154,7 @@ export function StaffPage() {
                 <span className="ml-2 text-[11px] text-[#7C6B68]">Dokumen asli &amp; masa berlaku diperiksa</span>
               </div>
               <div>
-                <StatusBadge tone="neutral">Pelatihan Internal / Belum Diverifikasi</StatusBadge>
+                <StatusBadge tone="neutral">Pelatihan Internal / Menunggu Verifikasi</StatusBadge>
                 <span className="ml-2 text-[11px] text-[#7C6B68]">Bukan sertifikasi profesi resmi</span>
               </div>
               <div>
@@ -167,7 +166,7 @@ export function StaffPage() {
 
           <p className="mt-4 flex items-center gap-1.5 border-t border-[#F0E9E2] pt-3 text-[11px] text-[#7C6B68]">
             <ShieldCheck className="h-3.5 w-3.5 text-[#2F7D57]" />
-            Data pribadi staf (alamat, nomor pribadi, identitas) tidak ditampilkan ke publik.
+            Data pribadi staf tidak ditampilkan ke publik.
           </p>
         </aside>
       </div>

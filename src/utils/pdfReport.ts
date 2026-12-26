@@ -1,0 +1,368 @@
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import type { BookingRecord, ExpenseRecord, StaffProfile } from '../types/domain';
+import { formatIdr } from './format';
+
+export interface OwnerPdfReportInput {
+  brandName: string;
+  address: string;
+  periodLabel: string;
+  categoryFilter: string;
+  paymentFilter: string;
+  grossSales: number;
+  discountAndRefund: number;
+  netRevenue: number;
+  approvedExpenses: number;
+  operatingProfit: number;
+  marginPct: number;
+  topServices: { name: string; count: number; revenue: number }[];
+  staff: StaffProfile[];
+  expenses: ExpenseRecord[];
+}
+
+interface JsPdfWithAutoTable extends jsPDF {
+  lastAutoTable?: { finalY: number };
+}
+
+/**
+ * Generates an executive multi-page A4 vector PDF report with dedicated
+ * running header & footer safe margins so tables and text NEVER overlap headers.
+ */
+export function buildOwnerReportPdfDoc(input: OwnerPdfReportInput): jsPDF {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' }) as JsPdfWithAutoTable;
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 16;
+  const contentWidth = pageWidth - marginX * 2;
+  const safeTopY = 34; // Strictly below running header (header occupies y=0..27mm)
+  const safeBottomMargin = 22;
+
+  const printedAt =
+    new Intl.DateTimeFormat('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      day: '2-digit',
+      month: 'long',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date()) + ' WIB';
+
+  const drawHeaderAndFooter = (pageNum: number, totalPages: number) => {
+    // Top Brand Accent Stripe
+    doc.setFillColor(185, 120, 131); // Muted Rose #B97883
+    doc.rect(0, 0, pageWidth, 4, 'F');
+
+    // Header Background Band
+    doc.setFillColor(248, 244, 239); // Ivory #F8F4EF
+    doc.rect(0, 4, pageWidth, 22, 'F');
+
+    // Brand & Title
+    doc.setTextColor(70, 55, 53); // Deep Cocoa #463735
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.text(input.brandName, marginX, 13);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(124, 107, 104);
+    doc.text(`Laporan Keuangan & Kinerja Operasional · Periode ${input.periodLabel}`, marginX, 19);
+
+    // Right metadata
+    doc.setFontSize(8);
+    doc.text(`Dicetak: ${printedAt}`, pageWidth - marginX, 13, { align: 'right' });
+    doc.text(`Filter: ${input.categoryFilter} | ${input.paymentFilter}`, pageWidth - marginX, 19, {
+      align: 'right',
+    });
+
+    // Header bottom hairline
+    doc.setDrawColor(232, 223, 215);
+    doc.setLineWidth(0.3);
+    doc.line(marginX, 26, pageWidth - marginX, 26);
+
+    // Footer hairline & metadata
+    const footerLineY = pageHeight - 15;
+    doc.setDrawColor(232, 223, 215);
+    doc.line(marginX, footerLineY, pageWidth - marginX, footerLineY);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(124, 107, 104);
+    const cleanAddress = input.address.length > 82 ? `${input.address.slice(0, 82).replace(/[,\s]+$/, '')}` : input.address;
+    doc.text(
+      `${input.brandName} · ${cleanAddress}`,
+      marginX,
+      pageHeight - 9.5
+    );
+    doc.text(`Halaman ${pageNum} dari ${totalPages}`, pageWidth - marginX, pageHeight - 9.5, {
+      align: 'right',
+    });
+  };
+
+  let cursorY = safeTopY;
+
+  const drawSectionHeading = (title: string, subtitle: string) => {
+    if (cursorY > pageHeight - 50) {
+      doc.addPage();
+      cursorY = safeTopY;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(70, 55, 53);
+    doc.text(title, marginX, cursorY);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(124, 107, 104);
+    doc.text(subtitle, marginX, cursorY + 4.5);
+    cursorY += 8;
+  };
+
+  // SECTION 1: Ringkasan Keuangan & P&L Operasional
+  drawSectionHeading(
+    '1. Ringkasan Keuangan & Laba/Rugi Operasional',
+    'Estimasi operasional salon (bukan pengganti laporan akuntansi resmi).'
+  );
+
+  autoTable(doc, {
+    startY: cursorY,
+    margin: { top: safeTopY, bottom: safeBottomMargin, left: marginX, right: marginX },
+    tableWidth: contentWidth,
+    head: [['Komponen Keuangan', 'Nominal (IDR)', 'Keterangan']],
+    body: [
+      ['Gross Sales', formatIdr(input.grossSales), 'Total penjualan layanan & retail sebelum potongan'],
+      ['Diskon & Refund', `-${formatIdr(input.discountAndRefund)}`, 'Voucher promo, poin loyalty & pengembalian dana'],
+      ['Net Revenue', formatIdr(input.netRevenue), 'Pendapatan bersih operasional'],
+      ['Biaya Operasional Disetujui', formatIdr(input.approvedExpenses), 'Bahan treatment, utilitas & operasional rutin'],
+      ['Laba Operasional', formatIdr(input.operatingProfit), `Margin operasional ${input.marginPct}%`],
+    ],
+    theme: 'grid',
+    showHead: 'everyPage',
+    rowPageBreak: 'avoid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 9,
+      cellPadding: 3.2,
+      textColor: [70, 55, 53],
+      lineColor: [232, 223, 215],
+      lineWidth: 0.25,
+      overflow: 'linebreak',
+    },
+    headStyles: {
+      fillColor: [185, 120, 131],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      fontSize: 9,
+    },
+    alternateRowStyles: { fillColor: [250, 247, 244] },
+    columnStyles: {
+      0: { cellWidth: 56, fontStyle: 'bold' },
+      1: { cellWidth: 42, halign: 'right', fontStyle: 'bold' },
+      2: { cellWidth: contentWidth - 98 },
+    },
+  });
+
+  cursorY = (doc.lastAutoTable?.finalY ?? cursorY) + 10;
+
+  // SECTION 2: Performa Layanan Teratas
+  drawSectionHeading(
+    '2. Performa Layanan Teratas',
+    'Kontribusi pendapatan berdasarkan layanan dengan permintaan tertinggi.'
+  );
+
+  autoTable(doc, {
+    startY: cursorY,
+    margin: { top: safeTopY, bottom: safeBottomMargin, left: marginX, right: marginX },
+    tableWidth: contentWidth,
+    head: [['No', 'Nama Layanan', 'Jumlah Sesi', 'Total Omzet (IDR)']],
+    body: input.topServices.map((s, idx) => [
+      String(idx + 1),
+      s.name,
+      `${s.count} sesi`,
+      formatIdr(s.revenue),
+    ]),
+    theme: 'grid',
+    showHead: 'everyPage',
+    rowPageBreak: 'avoid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 9,
+      cellPadding: 3,
+      textColor: [70, 55, 53],
+      lineColor: [232, 223, 215],
+      lineWidth: 0.25,
+      overflow: 'linebreak',
+    },
+    headStyles: { fillColor: [70, 55, 53], textColor: [255, 255, 255], fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [250, 247, 244] },
+    columnStyles: {
+      0: { cellWidth: 14, halign: 'center' },
+      1: { cellWidth: contentWidth - 86 },
+      2: { cellWidth: 32, halign: 'right' },
+      3: { cellWidth: 40, halign: 'right', fontStyle: 'bold' },
+    },
+  });
+
+  cursorY = (doc.lastAutoTable?.finalY ?? cursorY) + 10;
+
+  // SECTION 3: Performa Staf (Dinormalisasi Jam Kerja)
+  drawSectionHeading(
+    '3. Kinerja Tim Staf (Dinormalisasi Jam Kerja)',
+    'Perbandingan produktivitas mempertimbangkan total jam kerja efektif & kepatuhan jadwal.'
+  );
+
+  autoTable(doc, {
+    startY: cursorY,
+    margin: { top: safeTopY, bottom: safeBottomMargin, left: marginX, right: marginX },
+    tableWidth: contentWidth,
+    head: [['Nama Staf', 'Posisi', 'Sesi Selesai', 'Jam Kerja', 'Ketepatan', 'Rating']],
+    body: input.staff.map((st) => [
+      st.publicName,
+      st.roleTitle,
+      `${st.completedThisMonth} sesi`,
+      `${st.workingHoursThisMonth} jam`,
+      `${st.onTimeRate}%`,
+      `${st.rating.toFixed(1)} / 5.0`,
+    ]),
+    theme: 'grid',
+    showHead: 'everyPage',
+    rowPageBreak: 'avoid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 8.5,
+      cellPadding: 2.8,
+      textColor: [70, 55, 53],
+      lineColor: [232, 223, 215],
+      lineWidth: 0.25,
+      overflow: 'linebreak',
+    },
+    headStyles: { fillColor: [185, 120, 131], textColor: [255, 255, 255], fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [250, 247, 244] },
+    columnStyles: {
+      0: { cellWidth: 34, fontStyle: 'bold' },
+      1: { cellWidth: contentWidth - 118 },
+      2: { cellWidth: 22, halign: 'right' },
+      3: { cellWidth: 22, halign: 'right' },
+      4: { cellWidth: 20, halign: 'right' },
+      5: { cellWidth: 20, halign: 'right' },
+    },
+  });
+
+  cursorY = (doc.lastAutoTable?.finalY ?? cursorY) + 10;
+
+  // SECTION 4: Rincian Pengeluaran Operasional
+  drawSectionHeading(
+    '4. Rincian Pengeluaran Operasional',
+    'Seluruh pengeluaran tercatat beserta nomor bukti nota dan status persetujuan.'
+  );
+
+  autoTable(doc, {
+    startY: cursorY,
+    margin: { top: safeTopY, bottom: safeBottomMargin, left: marginX, right: marginX },
+    tableWidth: contentWidth,
+    head: [['Tanggal', 'Kategori', 'Keterangan', 'No. Bukti', 'Status', 'Nominal (IDR)']],
+    body: input.expenses.map((ex) => [
+      ex.date,
+      ex.category,
+      ex.description,
+      ex.receiptRef,
+      ex.status,
+      formatIdr(ex.amount),
+    ]),
+    theme: 'grid',
+    showHead: 'everyPage',
+    rowPageBreak: 'avoid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 8.2,
+      cellPadding: 2.6,
+      textColor: [70, 55, 53],
+      lineColor: [232, 223, 215],
+      lineWidth: 0.25,
+      overflow: 'linebreak',
+    },
+    headStyles: { fillColor: [70, 55, 53], textColor: [255, 255, 255], fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [250, 247, 244] },
+    columnStyles: {
+      0: { cellWidth: 22 },
+      1: { cellWidth: 32 },
+      2: { cellWidth: contentWidth - 134 },
+      3: { cellWidth: 26 },
+      4: { cellWidth: 24 },
+      5: { cellWidth: 30, halign: 'right', fontStyle: 'bold' },
+    },
+  });
+
+  // Stamp running header & footer cleanly across EVERY generated page
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    drawHeaderAndFooter(p, totalPages);
+  }
+
+  return doc;
+}
+
+export function downloadOwnerReportPdf(input: OwnerPdfReportInput): void {
+  const doc = buildOwnerReportPdfDoc(input);
+  doc.save('Aurelia-House-of-Beauty-Laporan-Operasional.pdf');
+}
+
+export function downloadBookingReceiptPdf(
+  booking: BookingRecord,
+  serviceRows: { name: string; duration: number; price: number }[],
+  brandName: string,
+  address: string
+): void {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' }) as JsPdfWithAutoTable;
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const marginX = 18;
+  const contentWidth = pageWidth - marginX * 2;
+
+  doc.setFillColor(185, 120, 131);
+  doc.rect(0, 0, pageWidth, 5, 'F');
+  doc.setFillColor(248, 244, 239);
+  doc.rect(0, 5, pageWidth, 24, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(70, 55, 53);
+  doc.text(brandName, marginX, 15);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(124, 107, 104);
+  doc.text(address, marginX, 21.5, { maxWidth: contentWidth });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(70, 55, 53);
+  doc.text(`Bukti Transaksi & Booking — ${booking.bookingCode}`, marginX, 40);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.text(`Pelanggan: ${booking.customerName} (${booking.customerPhone})`, marginX, 47);
+  doc.text(`Jadwal: ${booking.date} · ${booking.startTime} WIB · Ruangan: ${booking.roomName}`, marginX, 52.5);
+  doc.text(`Metode Pembayaran: ${booking.paymentMethod} · Status: ${booking.paymentStatus}`, marginX, 58);
+
+  autoTable(doc, {
+    startY: 64,
+    margin: { top: 34, bottom: 20, left: marginX, right: marginX },
+    tableWidth: contentWidth,
+    head: [['Layanan', 'Durasi', 'Harga (IDR)']],
+    body: [
+      ...serviceRows.map((s) => [s.name, `${s.duration} menit`, formatIdr(s.price)]),
+      ['Diskon / Poin Loyalty', '-', `-${formatIdr(booking.discountAmount)}`],
+      ['Total Tagihan', '-', formatIdr(booking.totalAmount)],
+      ['Deposit / Terbayar', '-', formatIdr(booking.depositPaid)],
+    ],
+    theme: 'grid',
+    rowPageBreak: 'avoid',
+    styles: { fontSize: 9, cellPadding: 3, textColor: [70, 55, 53], lineColor: [232, 223, 215] },
+    headStyles: { fillColor: [185, 120, 131], textColor: [255, 255, 255] },
+    columnStyles: {
+      0: { cellWidth: contentWidth - 68 },
+      1: { cellWidth: 28, halign: 'right' },
+      2: { cellWidth: 40, halign: 'right', fontStyle: 'bold' },
+    },
+  });
+
+  doc.save(`Bukti-Transaksi-${booking.bookingCode}.pdf`);
+}

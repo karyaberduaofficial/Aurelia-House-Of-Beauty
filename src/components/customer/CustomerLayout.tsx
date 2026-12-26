@@ -2,21 +2,26 @@ import React, { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   CalendarCheck2,
+  Flower2,
   Home,
+  LogIn,
+  LogOut,
   MessageCircle,
-  Sparkles,
-  User,
   Phone,
   ShieldCheck,
-  Flower2,
+  Sparkles,
+  User,
 } from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
+import { useAuth } from '../../store/AuthContext';
 import { buildWhatsAppUrl } from '../../utils/format';
+import { getHomeRouteForRole } from '../../utils/security';
 import { PwaStatusBanners } from '../pwa/PwaBanners';
 import { LiveQaWidget } from './LiveQaWidget';
 
 export function CustomerLayout({ children }: { children: React.ReactNode }) {
-  const { settings, role, setRole } = useBeautyFlow();
+  const { settings } = useBeautyFlow();
+  const { user, logout } = useAuth();
   const [qaOpen, setQaOpen] = useState(false);
   const navigate = useNavigate();
 
@@ -30,35 +35,21 @@ export function CustomerLayout({ children }: { children: React.ReactNode }) {
       isActive ? 'font-semibold text-[#B97883]' : 'text-[#6B5A57] hover:text-[#463735]'
     }`;
 
-  const switchPortal = (target: 'customer' | 'admin' | 'owner') => {
-    setRole(target);
-    if (target === 'admin') navigate('/admin');
-    else if (target === 'owner') navigate('/owner');
-    else navigate('/');
-  };
-
   return (
-    <div className="flex min-h-dvh flex-col bg-[#F8F4EF] pb-16 text-[#463735] md:pb-0">
+    <div className="flex min-h-dvh w-full max-w-full flex-col overflow-x-clip bg-[#F8F4EF] pb-16 text-[#463735] md:pb-0">
       <PwaStatusBanners />
 
-      {/* Top Editorial Navbar */}
+      {/* Clean Editorial Navbar — Zero Simulation Badges, Real Role-Based Auth */}
       <header className="sticky top-0 z-30 border-b border-[#EFE6DC] bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
-          <Link to="/" className="flex items-center gap-2.5">
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#E8C9CE] bg-[#F7ECEE] text-[#B97883]">
-              <Flower2 className="h-5 w-5" />
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-3 sm:gap-4 sm:px-6 sm:py-3.5">
+          <Link to="/" className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#E8C9CE] bg-[#F7ECEE] text-[#B97883] sm:h-9 sm:w-9">
+              <Flower2 className="h-4 w-4 sm:h-5 sm:w-5" />
             </span>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-editorial text-xl font-semibold tracking-tight text-[#463735]">
-                  {settings.brandName}
-                </span>
-                {settings.isSimulation && (
-                  <span className="rounded-full border border-[#E8C9CE] bg-[#F7ECEE] px-2 py-0.5 text-[10px] font-semibold tracking-wide text-[#9A5562]">
-                    SIMULASI
-                  </span>
-                )}
-              </div>
+            <div className="min-w-0">
+              <span className="font-editorial block truncate text-base leading-tight font-semibold tracking-tight text-[#463735] sm:text-xl">
+                {settings.brandName}
+              </span>
               <p className="hidden text-[11px] text-[#7C6B68] sm:block">{settings.locationArea}</p>
             </div>
           </Link>
@@ -81,32 +72,44 @@ export function CustomerLayout({ children }: { children: React.ReactNode }) {
             </NavLink>
           </nav>
 
-          <div className="flex items-center gap-2">
-            {/* Role preview switcher for evaluating Customer / Admin / Owner portals */}
-            <div
-              role="group"
-              aria-label="Pilih Peran Pratinjau"
-              className="hidden items-center rounded-xl border border-[#E8DFD7] bg-[#F8F4EF] p-0.5 text-[11px] sm:inline-flex"
-            >
-              {(['customer', 'admin', 'owner'] as const).map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={() => switchPortal(r)}
-                  className={`rounded-lg px-2.5 py-1 font-semibold capitalize transition-colors ${
-                    role === r ? 'bg-white text-[#463735] shadow-2xs' : 'text-[#7C6B68] hover:text-[#463735]'
-                  }`}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {user ? (
+              <div className="flex items-center gap-1.5">
+                <Link
+                  to={getHomeRouteForRole(user.role)}
+                  className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-[#E8DFD7] bg-[#FAF7F4] px-3 text-xs font-semibold text-[#463735] hover:bg-[#EFE6DC] sm:inline-flex"
                 >
-                  {r}
+                  <User className="h-3.5 w-3.5 text-[#B97883]" />
+                  {user.name.split(' ')[0]}
+                </Link>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await logout();
+                    navigate('/');
+                  }}
+                  aria-label="Keluar dari akun"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#E8DFD7] bg-white text-[#7C6B68] hover:bg-[#FAF7F4] hover:text-[#463735] sm:h-10 sm:w-10"
+                >
+                  <LogOut className="h-4 w-4" />
                 </button>
-              ))}
-            </div>
+              </div>
+            ) : (
+              <Link
+                to="/login"
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[#D8CAC0] bg-white px-2.5 text-xs font-semibold text-[#463735] transition-colors hover:bg-[#FAF7F4] sm:min-h-[40px] sm:gap-1.5 sm:px-3.5"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                Masuk
+              </Link>
+            )}
 
             <Link
               to="/booking"
-              className="inline-flex min-h-[40px] items-center rounded-xl bg-[#B97883] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#A46570] sm:text-sm"
+              className="inline-flex min-h-[38px] items-center rounded-xl bg-[#B97883] px-3 py-2 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-[#A46570] sm:min-h-[40px] sm:px-4 sm:text-sm"
             >
-              Booking Sekarang
+              <span className="sm:hidden">Booking</span>
+              <span className="hidden sm:inline">Booking Sekarang</span>
             </Link>
           </div>
         </div>
@@ -114,23 +117,18 @@ export function CustomerLayout({ children }: { children: React.ReactNode }) {
 
       <main className="flex-1">{children}</main>
 
-      {/* Footer */}
+      {/* Clean Production Footer with Separated Role Login Paths */}
       <footer className="mt-16 border-t border-[#E8DFD7] bg-white">
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-12 sm:px-6 md:grid-cols-4">
           <div className="md:col-span-2">
-            <div className="flex items-center gap-2">
-              <span className="font-editorial text-2xl font-semibold text-[#463735]">
-                {settings.brandName}
-              </span>
-              <span className="rounded-full bg-[#F7ECEE] px-2 py-0.5 text-[10px] font-semibold text-[#9A5562]">
-                SIMULASI
-              </span>
-            </div>
+            <span className="font-editorial text-2xl font-semibold text-[#463735]">
+              {settings.brandName}
+            </span>
             <p className="mt-2 max-w-md text-sm leading-relaxed text-[#7C6B68]">
-              {settings.tagline} — Salon kecantikan &amp; relaksasi wellness non-medis pada satu lokasi di{' '}
+              {settings.tagline} — Salon kecantikan &amp; relaksasi wellness non-medis di{' '}
               {settings.locationArea}.
             </p>
-            <p className="mt-3 text-xs text-[#7C6B68]">{settings.addressExample}</p>
+            <p className="mt-3 text-xs text-[#7C6B68]">{settings.address}</p>
           </div>
 
           <div>
@@ -143,40 +141,37 @@ export function CustomerLayout({ children }: { children: React.ReactNode }) {
           </div>
 
           <div>
-            <h2 className="text-xs font-semibold tracking-wider text-[#463735] uppercase">Akses Portal</h2>
+            <h2 className="text-xs font-semibold tracking-wider text-[#463735] uppercase">
+              Akses Portal (Per Role)
+            </h2>
             <div className="mt-3 flex flex-col items-start gap-2 text-xs">
-              <Link to="/portal" className="text-[#6B5A57] hover:text-[#B97883]">
-                Portal Pelanggan &amp; QR Check-in
+              <Link to="/login" className="text-[#6B5A57] hover:text-[#B97883]">
+                Masuk Pelanggan &amp; QR Check-in
               </Link>
-              <button
-                type="button"
-                onClick={() => switchPortal('admin')}
-                className="flex items-center gap-1.5 text-[#6B5A57] hover:text-[#B97883]"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" /> Dashboard Admin Operasional
-              </button>
-              <button
-                type="button"
-                onClick={() => switchPortal('owner')}
-                className="flex items-center gap-1.5 text-[#6B5A57] hover:text-[#B97883]"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" /> Dashboard Owner Executive BI
-              </button>
+              <Link to="/login/staf" className="flex items-center gap-1.5 text-[#6B5A57] hover:text-[#B97883]">
+                <ShieldCheck className="h-3.5 w-3.5" /> Portal Staf Layanan
+              </Link>
+              <Link to="/login/admin" className="flex items-center gap-1.5 text-[#6B5A57] hover:text-[#B97883]">
+                <ShieldCheck className="h-3.5 w-3.5" /> Panel Admin Operasional
+              </Link>
+              <Link to="/login/owner" className="flex items-center gap-1.5 text-[#6B5A57] hover:text-[#B97883]">
+                <ShieldCheck className="h-3.5 w-3.5" /> Konsol Eksekutif Owner
+              </Link>
             </div>
           </div>
         </div>
         <div className="border-t border-[#EFE6DC] bg-[#F8F4EF] px-4 py-4 text-center text-[11px] text-[#7C6B68]">
-          © 2026 {settings.brandName} · BeautyFlow PWA · Data operasional, harga, foto &amp; lokasi bersifat simulasi sebelum verifikasi Owner.
+          © 2026 {settings.brandName} · Bukit Cimanggu, Kota Bogor · Beauty, Balance, and Confidence.
         </div>
       </footer>
 
-      {/* Floating WhatsApp Admin & Live Q&A pills (Matches Screen 01) */}
+      {/* Floating WhatsApp Admin & Live Q&A Buttons */}
       <div className="fixed right-4 bottom-20 z-30 flex flex-col items-end gap-2 sm:right-6 md:bottom-6">
         <a
           href={waUrl}
           target="_blank"
           rel="noopener noreferrer"
-          title="Membuka percakapan WhatsApp eksternal ke nomor Admin"
+          title="Membuka percakapan WhatsApp Admin"
           className="inline-flex min-h-[42px] items-center gap-2 rounded-full border border-[#C9E6D6] bg-[#2F7D57] px-4 py-2 text-xs font-semibold text-white shadow-md transition-transform hover:-translate-y-0.5"
         >
           <Phone className="h-3.5 w-3.5" />
@@ -188,13 +183,13 @@ export function CustomerLayout({ children }: { children: React.ReactNode }) {
           className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#B97883] px-4 py-2 text-xs font-semibold text-white shadow-md transition-transform hover:-translate-y-0.5 hover:bg-[#A46570]"
         >
           <MessageCircle className="h-3.5 w-3.5" />
-          Tanya Staf (Q&amp;A)
+          Tanya Staf Aurelia
         </button>
       </div>
 
       <LiveQaWidget open={qaOpen} onClose={() => setQaOpen(false)} />
 
-      {/* Mobile PWA Bottom Thumb Navigation (Matches Screen 01 & 06) */}
+      {/* Mobile PWA Bottom Navigation */}
       <nav
         aria-label="Navigasi Mobile"
         className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-[#E8DFD7] bg-white/98 py-1.5 md:hidden"
