@@ -1242,15 +1242,17 @@ app.post('/api/v1/checkin/confirm', { preHandler: requireRole(['admin', 'owner']
     timestamp: nowWib,
   });
 
+  const welcomeMessage = `Selamat datang di Aurelia House of Beauty, ${record.customerName}! Your beauty moment starts here. Enjoy your day!`;
+
   broadcastLiveBookingEvent('checkin_confirmed', {
     bookingCode: code,
     status: record.status,
     checkedInAt: nowWib,
     checkedInBy: caller.name,
-    welcomeMessage: 'Selamat datang, enjoy ur day.',
+    welcomeMessage,
   });
 
-  return reply.status(200).send({ ok: true, booking: record, welcomeMessage: 'Selamat datang, enjoy ur day.' });
+  return reply.status(200).send({ ok: true, booking: record, welcomeMessage });
 });
 
 app.post('/api/v1/checkin/revert', { preHandler: requireRole(['admin', 'owner']) }, async (request, reply) => {

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Calendar, CalendarPlus, CheckCircle2, Clock, Download, MapPin, RotateCcw, ShieldCheck, User } from 'lucide-react';
 import { useBeautyFlow } from '../../store/BeautyFlowContext';
@@ -24,6 +25,26 @@ export function CheckInVerifyPage() {
     ? booking.serviceIds.map((id) => services.find((s) => s.id === id)?.name ?? id).join(' + ')
     : '';
   const qrPayloadUrl = booking ? buildBookingQrPayload(booking) : '';
+  const isConfirmedCheckIn = Boolean(booking && booking.status === 'Checked-in' && booking.checkedInAt);
+  const [animateFresh, setAnimateFresh] = useState(false);
+
+  useEffect(() => {
+    if (!isConfirmedCheckIn || !booking) {
+      setAnimateFresh(false);
+      return;
+    }
+    const seenKey = `aurelia_checkin_welcomed_${booking.bookingCode}_${booking.checkedInAt}`;
+    try {
+      if (!sessionStorage.getItem(seenKey)) {
+        sessionStorage.setItem(seenKey, '1');
+        setAnimateFresh(true);
+      } else {
+        setAnimateFresh(false);
+      }
+    } catch {
+      setAnimateFresh(true);
+    }
+  }, [isConfirmedCheckIn, booking?.bookingCode, booking?.checkedInAt]);
 
   return (
     <div className="mx-auto max-w-xl px-4 py-12 sm:px-6">
@@ -72,28 +93,26 @@ export function CheckInVerifyPage() {
               />
             </div>
 
-            {booking.status === 'Checked-in' && (
+            {isConfirmedCheckIn && (
               <div
                 role="status"
                 aria-live="polite"
-                className="animate-success-pop rounded-2xl border border-[#BFE4CE] bg-gradient-to-br from-[#ECF6F0] via-white to-[#F7ECEE] p-5 text-center"
+                className={`${animateFresh ? 'animate-success-pop' : ''} rounded-2xl border border-[#E8C9CE] bg-gradient-to-br from-[#FBF5F6] via-white to-[#ECF6F0]/70 p-5 text-center shadow-xs`}
               >
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#2F7D57] text-white">
-                  <CheckCircle2 className="h-6 w-6" />
+                <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#2F7D57] text-white">
+                  <CheckCircle2 className="h-5 w-5" />
                 </div>
-                <p className="mt-2.5 text-sm font-bold text-[#2B6F4E]">✓ Check-in Berhasil!</p>
-                <p className="font-editorial mt-1 text-2xl font-semibold text-[#463735]">
-                  Selamat Datang di Aurelia House of Beauty.
+                <p className="mt-2 text-[11px] font-bold tracking-[0.14em] text-[#2F7D57] uppercase">
+                  ✓ Check-in Berhasil Dikonfirmasi
                 </p>
-                <p className="mt-1 inline-block rounded-full bg-[#F7ECEE] px-4 py-1 text-xs font-semibold italic text-[#9A5562]">
-                  “Selamat datang, enjoy ur day.”
+                <p className="font-editorial mt-1.5 text-2xl leading-snug font-semibold text-[#463735]">
+                  Selamat datang di Aurelia House of Beauty, {booking.customerName}! Your beauty moment starts here.
+                  Enjoy your day!
                 </p>
-                {booking.checkedInAt && (
-                  <p className="mt-2 text-[11px] text-[#7C6B68]">
-                    Check-in dicatat pada {booking.checkedInAt}
-                    {booking.checkedInBy ? ` oleh ${booking.checkedInBy}` : ''}
-                  </p>
-                )}
+                <p className="mt-2 text-[11px] text-[#7C6B68]">
+                  Check-in dicatat pada {booking.checkedInAt}
+                  {booking.checkedInBy ? ` oleh ${booking.checkedInBy}` : ''}
+                </p>
               </div>
             )}
 

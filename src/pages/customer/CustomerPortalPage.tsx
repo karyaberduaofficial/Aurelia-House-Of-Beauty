@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Award,
@@ -68,6 +68,29 @@ export function CustomerPortalPage() {
   const [aftercareModal, setAftercareModal] = useState<string | null>(null);
   const [confirmReward, setConfirmReward] = useState<LoyaltyRewardItem | null>(null);
   const [redeemError, setRedeemError] = useState<string | null>(null);
+  const [animateFreshCheckIn, setAnimateFreshCheckIn] = useState(false);
+
+  // Deduplicate welcome animation/notification per confirmed check-in event (never repeats on refresh/re-sync)
+  const isConfirmedCheckIn = Boolean(
+    activeBooking && activeBooking.status === 'Checked-in' && activeBooking.checkedInAt
+  );
+  useEffect(() => {
+    if (!isConfirmedCheckIn || !activeBooking) {
+      setAnimateFreshCheckIn(false);
+      return;
+    }
+    const seenKey = `aurelia_checkin_welcomed_${activeBooking.bookingCode}_${activeBooking.checkedInAt}`;
+    try {
+      if (!sessionStorage.getItem(seenKey)) {
+        sessionStorage.setItem(seenKey, '1');
+        setAnimateFreshCheckIn(true);
+      } else {
+        setAnimateFreshCheckIn(false);
+      }
+    } catch {
+      setAnimateFreshCheckIn(true);
+    }
+  }, [isConfirmedCheckIn, activeBooking?.bookingCode, activeBooking?.checkedInAt]);
 
   // Compute exact 3-Tier Membership Progress (Bronze -> Silver -> Gold)
   const orderedTiers = [...membershipConfig.tiers].sort((a, b) => a.minSpendIdr - b.minSpendIdr);
@@ -173,32 +196,30 @@ export function CustomerPortalPage() {
 
           {activeBooking ? (
             <div className="mt-4 flex flex-col items-center rounded-2xl border border-[#EFE6DC] bg-[#FAF7F4] p-5 text-center">
-              {/* Automatic Real-Time Check-in Success Welcome Celebration (Zero Manual Refresh!) */}
-              {activeBooking.status === 'Checked-in' && (
+              {/* Automatic Real-Time Personalized Check-in Welcome Banner (ONLY after confirmed check-in, zero repeat spam on refresh) */}
+              {isConfirmedCheckIn && (
                 <div
                   role="status"
                   aria-live="polite"
-                  className="animate-success-pop mb-4 w-full rounded-2xl border border-[#BFE4CE] bg-gradient-to-br from-[#ECF6F0] via-white to-[#F7ECEE] p-4 text-center shadow-xs"
+                  className={`${animateFreshCheckIn ? 'animate-success-pop' : ''} mb-4 w-full rounded-2xl border border-[#E8C9CE] bg-gradient-to-br from-[#FBF5F6] via-white to-[#ECF6F0]/70 p-4.5 text-center shadow-xs`}
                 >
-                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#2F7D57] text-white shadow-sm">
-                    <CheckCircle2 className="h-6 w-6" />
+                  <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#2F7D57] text-white shadow-xs">
+                    <CheckCircle2 className="h-5 w-5" />
                   </div>
-                  <p className="mt-2.5 text-sm font-bold text-[#2B6F4E]">✓ Check-in Berhasil!</p>
-                  <p className="font-editorial mt-1 text-xl font-semibold text-[#463735]">
-                    Selamat Datang di Aurelia House of Beauty.
+                  <p className="mt-2 text-[11px] font-bold tracking-[0.14em] text-[#2F7D57] uppercase">
+                    ✓ Check-in Berhasil Dikonfirmasi
                   </p>
-                  <p className="mt-1 inline-block rounded-full bg-[#F7ECEE] px-3.5 py-1 text-xs font-semibold italic text-[#9A5562]">
-                    “Selamat datang, enjoy ur day.”
+                  <p className="font-editorial mt-1.5 text-xl leading-snug font-semibold text-[#463735]">
+                    Selamat datang di Aurelia House of Beauty, {activeBooking.customerName}! Your beauty moment
+                    starts here. Enjoy your day!
                   </p>
                   <p className="mt-2.5 text-[11px] text-[#6B5A57]">
                     Treatment Anda: <strong>{getServiceNames(activeBooking.serviceIds)}</strong> ({activeBooking.totalDurationMinutes} mnt) · {activeBooking.roomName}
                   </p>
-                  {activeBooking.checkedInAt && (
-                    <p className="mt-0.5 text-[10.5px] text-[#7C6B68]">
-                      Tercatat pada {activeBooking.checkedInAt}
-                      {activeBooking.checkedInBy ? ` · Diverifikasi oleh ${activeBooking.checkedInBy}` : ''}
-                    </p>
-                  )}
+                  <p className="mt-0.5 text-[10.5px] text-[#7C6B68]">
+                    Tercatat pada {activeBooking.checkedInAt}
+                    {activeBooking.checkedInBy ? ` · Diverifikasi oleh ${activeBooking.checkedInBy}` : ''}
+                  </p>
                 </div>
               )}
 

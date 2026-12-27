@@ -63,6 +63,7 @@ export function OwnerBiDashboardPage() {
     reportTitle: pdfReportTitle,
     brandName: settings.brandName,
     address: settings.address,
+    locationArea: settings.locationArea,
     periodLabel: '1–26 Desember 2026',
     categoryFilter,
     paymentFilter,

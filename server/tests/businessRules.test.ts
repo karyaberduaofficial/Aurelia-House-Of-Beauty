@@ -399,6 +399,7 @@ describe('BeautyFlow Core Business, Security, QR, PDF, Excel, Google & Figma Ver
     const ownerDoc = buildOwnerReportPdfDoc({
       brandName: INITIAL_SETTINGS.brandName,
       address: INITIAL_SETTINGS.address,
+      locationArea: INITIAL_SETTINGS.locationArea,
       periodLabel: '1–26 Desember 2026',
       categoryFilter: 'Semua Kategori',
       paymentFilter: 'Semua Pembayaran',
@@ -616,7 +617,16 @@ describe('BeautyFlow Core Business, Security, QR, PDF, Excel, Google & Figma Ver
     });
     expect(confirmRes.statusCode).toBe(200);
     expect(confirmRes.json().booking.status).toBe('Checked-in');
-    expect(confirmRes.json().welcomeMessage).toBe('Selamat datang, enjoy ur day.');
+    expect(confirmRes.json().welcomeMessage).toBe(
+      'Selamat datang di Aurelia House of Beauty, Rina Kartika! Your beauty moment starts here. Enjoy your day!'
+    );
+
+    // Ensure vercel.json allows self camera access for Admin QR Scanner
+    const vercelJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8'));
+    const permHeader = vercelJson.headers?.[0]?.headers?.find(
+      (h: { key: string; value: string }) => h.key === 'Permissions-Policy'
+    );
+    expect(permHeader?.value).toContain('camera=(self)');
 
     // 4. Double check-in attempt MUST be blocked with 409 ALREADY_CHECKED_IN
     const doubleCheck = await app.inject({

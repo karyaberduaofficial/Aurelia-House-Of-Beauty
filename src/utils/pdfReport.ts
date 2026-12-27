@@ -8,6 +8,7 @@ export interface OwnerPdfReportInput {
   reportTitle?: string;
   brandName: string;
   address: string;
+  locationArea?: string;
   periodLabel: string;
   categoryFilter: string;
   paymentFilter: string;
@@ -23,74 +24,77 @@ export interface OwnerPdfReportInput {
   ownerNameHint?: string;
 }
 
+function extractOperationalCity(address: string, locationArea?: string): string {
+  const source = `${locationArea ?? ''} ${address ?? ''}`;
+  const kotaMatch = source.match(/\bKota\s+([A-Za-zÀ-ÿ]+(?:\s+[A-Za-zÀ-ÿ]+)?)/i);
+  if (kotaMatch?.[1]) {
+    return kotaMatch[1].replace(/,.*$/, '').trim();
+  }
+  const kabMatch = source.match(/\bKab(?:upaten|\.)\s+([A-Za-zÀ-ÿ]+(?:\s+[A-Za-zÀ-ÿ]+)?)/i);
+  if (kabMatch?.[1]) {
+    return kabMatch[1].replace(/,.*$/, '').trim();
+  }
+  const firstSegment = (locationArea ?? '').split(',')[0]?.trim();
+  return firstSegment || 'Bogor';
+}
+
 function appendOwnerApprovalSignatureBlock(
   doc: JsPdfWithAutoTable,
   currentY: number,
   safeTopY: number,
   pageWidth: number,
   pageHeight: number,
-  marginX: number
+  marginX: number,
+  cityName: string,
+  ownerFullName = 'Intan Ratu Chettah'
 ): number {
-  const blockHeight = 62;
-  const safeFooterY = pageHeight - 20;
-  let y = currentY + 10;
+  const blockHeight = 58;
+  const safeFooterY = pageHeight - 22;
+  let y = currentY + 14;
 
   if (y + blockHeight > safeFooterY) {
     doc.addPage();
-    y = safeTopY + 4;
+    y = safeTopY + 8;
   }
 
-  const boxWidth = 86;
-  const boxX = pageWidth - marginX - boxWidth;
+  const formattedDate = new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date());
 
-  // Left document authentication note
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.setTextColor(70, 55, 53);
-  doc.text('Pengesahan Laporan Manajemen', marginX, y + 6);
+  // Clean formal right-aligned Indonesian signature column (centered inside right 74mm column)
+  const colWidth = 74;
+  const colCenterX = pageWidth - marginX - colWidth / 2;
+
+  // Top: Operational City & Dynamic Document Date
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.8);
-  doc.setTextColor(124, 107, 104);
-  doc.text(
-    'Dokumen ini diterbitkan dari data operasional sistem Aurelia House of Beauty dan memerlukan pengesahan Owner untuk arsip resmi.',
-    marginX,
-    y + 12,
-    { maxWidth: pageWidth - marginX * 2 - boxWidth - 10 }
-  );
+  doc.setFontSize(9.5);
+  doc.setTextColor(70, 55, 53);
+  doc.text(`${cityName}, ${formattedDate}`, colCenterX, y + 6, { align: 'center' });
 
-  // Right clean Owner Approval Signature Box (never overlaps footer or tables)
-  doc.setDrawColor(232, 223, 215);
-  doc.setFillColor(252, 250, 248);
-  doc.roundedRect(boxX, y, boxWidth, blockHeight, 2.5, 2.5, 'FD');
+  // Middle: Generous 30mm clean blank space dedicated for manual signature & stamp
+  const nameY = y + 42;
 
+  // Bottom: Owner Full Name + Title directly underneath
   doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(70, 55, 53);
+  doc.text(ownerFullName, colCenterX, nameY, { align: 'center' });
+
+  const nameWidth = doc.getTextWidth(ownerFullName);
+  doc.setDrawColor(185, 120, 131);
+  doc.setLineWidth(0.35);
+  doc.line(colCenterX - nameWidth / 2 - 4, nameY + 1.8, colCenterX + nameWidth / 2 + 4, nameY + 1.8);
+  doc.setLineWidth(0.25);
+
+  doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
-  doc.setTextColor(70, 55, 53);
-  doc.text('Disetujui oleh,', boxX + 6, y + 8);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
   doc.setTextColor(124, 107, 104);
-  doc.text('Owner Aurelia House of Beauty', boxX + 6, y + 13.5);
+  doc.text('Owner Aurelia House of Beauty', colCenterX, nameY + 6.8, { align: 'center' });
 
-  // Generous manual signature space (y+16 .. y+37)
-  doc.setDrawColor(225, 216, 208);
-  doc.setLineDashPattern([1, 1.5], 0);
-  doc.line(boxX + 6, y + 36, boxX + boxWidth - 6, y + 36);
-  doc.setLineDashPattern([], 0);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.3);
-  doc.setTextColor(70, 55, 53);
-  const labelX = boxX + 6;
-  const lineX = boxX + 27;
-  doc.text('Nama', labelX, y + 43);
-  doc.text(': ______________________', lineX, y + 43);
-  doc.text('Tanda tangan', labelX, y + 50);
-  doc.text(': ______________________', lineX, y + 50);
-  doc.text('Tanggal', labelX, y + 57);
-  doc.text(': ______________________', lineX, y + 57);
-
-  return y + blockHeight;
+  return nameY + 12;
 }
 
 interface JsPdfWithAutoTable extends jsPDF {
@@ -373,8 +377,18 @@ export function buildOwnerReportPdfDoc(input: OwnerPdfReportInput): jsPDF {
 
   cursorY = (doc.lastAutoTable?.finalY ?? cursorY) + 4;
 
-  // SECTION 5: Dedicated Owner Approval Signature Block (auto page-breaks cleanly if needed)
-  appendOwnerApprovalSignatureBlock(doc, cursorY, safeTopY, pageWidth, pageHeight, marginX);
+  // SECTION 5: Formal Owner Approval Signature Block (dynamic city + date, generous blank signing space)
+  const operationalCity = extractOperationalCity(input.address, input.locationArea);
+  appendOwnerApprovalSignatureBlock(
+    doc,
+    cursorY,
+    safeTopY,
+    pageWidth,
+    pageHeight,
+    marginX,
+    operationalCity,
+    input.ownerNameHint ?? 'Intan Ratu Chettah'
+  );
 
   // Stamp running header & footer cleanly across EVERY generated page
   const totalPages = doc.getNumberOfPages();
